@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <!-- 清新温润的云白微蓝底座渐变 -->
+    <linearGradient id="baseBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#F6FBFE"/>
+      <stop offset="100%" stop-color="#EBF5F8"/>
+    </linearGradient>
+
+    <!-- 淡雅玉石外描边 -->
+    <linearGradient id="baseStroke" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D7E9F4"/>
+      <stop offset="50%" stop-color="#CFE4EE"/>
+      <stop offset="100%" stop-color="#C8E4DD"/>
+    </linearGradient>
+
+    <!-- 左半光学镜面：晴空雾蓝 -->
+    <linearGradient id="leftLens" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#B5E3FA"/>
+      <stop offset="52%" stop-color="#83C9F1"/>
+      <stop offset="100%" stop-color="#5EB2E6"/>
+    </linearGradient>
+
+    <!-- 右半光学镜面：淡雅青瓷薄荷 -->
+    <linearGradient id="rightLens" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#C6F0E5"/>
+      <stop offset="52%" stop-color="#90DCC8"/>
+      <stop offset="100%" stop-color="#69C7B0"/>
+    </linearGradient>
+
+    <!-- 左侧柔和雾山层 -->
+    <linearGradient id="leftMistBack" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#E4F4FD" stop-opacity="0.12"/>
+    </linearGradient>
+    <linearGradient id="leftMistFront" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#D8EEFB" stop-opacity="0.26"/>
+    </linearGradient>
+
+    <!-- 右侧柔和雾山层（微调明度，细腻呈现光影对比） -->
+    <linearGradient id="rightMistBack" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.60"/>
+      <stop offset="100%" stop-color="#E5F8F3" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="rightMistFront" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#DCF5EE" stop-opacity="0.34"/>
+    </linearGradient>
+
+    <!-- 顶部轻盈玻璃光泽 -->
+    <linearGradient id="topGloss" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.52"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- 柔和投影 -->
+    <filter id="softDrop" x="-16%" y="-16%" width="132%" height="132%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#4A89A8" flood-opacity="0.14"/>
+    </filter>
+    <filter id="handleSoftShadow" x="-40%" y="-40%" width="180%" height="180%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#2D6A7E" flood-opacity="0.20"/>
+    </filter>
+
+    <!-- 同心圆角主画幅裁剪（主体更饱满，小尺寸更清晰） -->
+    <clipPath id="lensClip">
+      <rect x="116" y="116" width="792" height="792" rx="176" ry="176"/>
+    </clipPath>
+    <clipPath id="leftHalf">
+      <rect x="116" y="116" width="396" height="792"/>
+    </clipPath>
+    <clipPath id="rightHalf">
+      <rect x="512" y="116" width="396" height="792"/>
+    </clipPath>
+  </defs>
+
+  <!-- 主外壳：温润云白圆角玉砖 -->
+  <rect x="52" y="52" width="920" height="920" rx="228" ry="228" fill="url(#baseBg)" stroke="url(#baseStroke)" stroke-width="14"/>
+
+  <!-- 内部双色清新分镜画幅 -->
+  <g filter="url(#softDrop)">
+    <g clip-path="url(#lensClip)">
+      <!-- 左半：晴空雾蓝 -->
+      <g clip-path="url(#leftHalf)">
+        <rect x="116" y="116" width="792" height="792" fill="url(#leftLens)"/>
+        <!-- 跨中线的柔和光月（左半清透雾光） -->
+        <circle cx="512" cy="348" r="168" fill="#FFFFFF" opacity="0.16"/>
+        <circle cx="512" cy="348" r="106" fill="#FFFFFF" opacity="0.72"/>
+        <!-- 丝绸般顺滑的连绵云山 -->
+        <path d="M 90 920 L 90 676 C 210 584, 340 578, 468 640 C 590 698, 735 552, 940 622 L 940 920 Z" fill="url(#leftMistBack)"/>
+        <path d="M 90 920 L 90 760 C 235 676, 378 692, 512 738 C 655 786, 782 676, 940 726 L 940 920 Z" fill="url(#leftMistFront)"/>
+      </g>
+
+      <!-- 右半：淡雅青瓷薄荷 -->
+      <g clip-path="url(#rightHalf)">
+        <rect x="116" y="116" width="792" height="792" fill="url(#rightLens)"/>
+        <!-- 跨中线的柔和光月（右半温润透亮，与左半细腻对照） -->
+        <circle cx="512" cy="348" r="184" fill="#FFFFFF" opacity="0.22"/>
+        <circle cx="512" cy="348" r="106" fill="#FFFFFF" opacity="0.92"/>
+        <!-- 同曲线对齐的丝绸云山（无缝跨中线） -->
+        <path d="M 90 920 L 90 676 C 210 584, 340 578, 468 640 C 590 698, 735 552, 940 622 L 940 920 Z" fill="url(#rightMistBack)"/>
+        <path d="M 90 920 L 90 760 C 235 676, 378 692, 512 738 C 655 786, 782 676, 940 726 L 940 920 Z" fill="url(#rightMistFront)"/>
+      </g>
+
+      <!-- 顶部极淡清透玻璃光泽 -->
+      <ellipse cx="512" cy="136" rx="390" ry="126" fill="url(#topGloss)"/>
+    </g>
+
+    <!-- 内缘柔和呼吸白线 -->
+    <rect x="116" y="116" width="792" height="792" rx="176" ry="176" fill="none" stroke="rgba(255,255,255,0.68)" stroke-width="8"/>
+  </g>
+
+  <!-- 中心纯净纤细光缝分割线 -->
+  <rect x="502" y="112" width="20" height="800" rx="10" fill="#FFFFFF" filter="url(#handleSoftShadow)"/>
+
+  <!-- 中心精巧白玉微胶囊 + 蓝/青瓷极简双向小三角 -->
+  <g filter="url(#handleSoftShadow)">
+    <rect x="436" y="458" width="152" height="116" rx="58" fill="#FFFFFF"/>
+    <polygon points="466,516 497,491 497,541" fill="#60B2E4"/>
+    <polygon points="558,516 527,491 527,541" fill="#66C5AD"/>
+  </g>
+</svg>

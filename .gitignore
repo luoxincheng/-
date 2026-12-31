@@ -1,0 +1,21 @@
+# 依赖与构建产物
+node_modules/
+dist/
+dist-electron/
+release/
+*.exe
+
+# 临时文件与日志
+*.log
+npm-debug.log*
+.vite/
+.cache/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 本地临时测试工程
+*.imgcmp
+*.zip
