@@ -27,12 +27,43 @@ export interface HistoryPair {
   label?: string;
 }
 
+export type ReviewStatus = 'pending' | 'approved' | 'changes_requested';
+export type ReviewSeverity = 'critical' | 'major' | 'minor';
+
+export interface ReviewPin {
+  id: string;
+  number: number;
+  x: number;
+  y: number;
+  text: string;
+  severity: ReviewSeverity;
+  tags: string[];
+  resolved: boolean;
+  createdAt: number;
+}
+
+export interface RedlineStroke {
+  id: string;
+  tool: 'pen' | 'arrow' | 'rect' | 'ellipse';
+  color: string;
+  width: number;
+  points: { x: number; y: number }[];
+}
+
+export interface GroupReviewData {
+  status: ReviewStatus;
+  pins: ReviewPin[];
+  strokes: RedlineStroke[];
+  updatedAt?: number;
+}
+
 export interface CompareGroup {
   id: string;
   name?: string;
   leftImage: string | null;
   rightImage: string | null;
   splitPosition: number;
+  review?: GroupReviewData;
 }
 
 export interface RecentProject {

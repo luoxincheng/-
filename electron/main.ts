@@ -35,6 +35,12 @@ import {
   BatchExportSplitOptions,
   exportBatchSplitImagesToDir,
 } from './exportTools';
+import {
+  exportBatchFeedbackPngs,
+  exportInteractiveHtmlReport,
+  exportSingleFeedbackPng,
+  ReviewExportGroupPayload,
+} from './reviewExport';
 import { ApiRuntimeStatus, LocalAiApiServer } from './apiServer';
 import * as os from 'os';
 import * as crypto from 'crypto';
@@ -1023,6 +1029,119 @@ function registerIpcHandlers() {
   );
   ipcMain.handle('system:register-file-association', () =>
     registerWindowsFileAssociation()
+  );
+
+  // 导出带红笔涂鸦、编号图钉与右侧修改意见栏的高清审图反馈 PNG
+  ipcMain.handle(
+    'export:review-feedback-png',
+    async (
+      _e,
+      payload: {
+        projectName: string;
+        scope: 'current' | 'all';
+        groups: ReviewExportGroupPayload[];
+      }
+    ) => {
+      if (!mainWindow) return { canceled: true };
+      const groups = Array.isArray(payload.groups) ? payload.groups : [];
+      if (groups.length === 0) {
+        return { canceled: false, ok: false, error: '没有可导出的对比组' };
+      }
+
+      if (payload.scope === 'current' || groups.length === 1) {
+        const target = groups[0];
+        const safeName = (target.name || `第${target.index + 1}组`).replace(
+          /[\\/:*?"<>|]/g,
+          '_'
+        );
+        const res = await dialog.showSaveDialog(mainWindow, {
+          title: '导出美术审核反馈图 (PNG)',
+          defaultPath: `${safeName}_审核反馈.png`,
+          filters: [{ name: 'PNG 审核反馈图 (*.png)', extensions: ['png'] }],
+        });
+        if (res.canceled || !res.filePath) return { canceled: true };
+        try {
+          const outPath = res.filePath.toLowerCase().endsWith('.png')
+            ? res.filePath
+            : `${res.filePath}.png`;
+          const out = await exportSingleFeedbackPng(outPath, target);
+          return { canceled: false, ok: true, filePath: out.filePath, exportedCount: 1 };
+        } catch (err: any) {
+          return {
+            canceled: false,
+            ok: false,
+            error: `导出反馈图失败：${err?.message || String(err)}`,
+          };
+        }
+      }
+
+      const res = await dialog.showOpenDialog(mainWindow, {
+        title: '选择批量审核反馈图导出目录',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (res.canceled || res.filePaths.length === 0) return { canceled: true };
+      try {
+        const out = await exportBatchFeedbackPngs(res.filePaths[0], groups);
+        return {
+          canceled: false,
+          ok: true,
+          outputDir: out.outputDir,
+          exportedCount: out.exportedCount,
+        };
+      } catch (err: any) {
+        return {
+          canceled: false,
+          ok: false,
+          error: `批量导出反馈图失败：${err?.message || String(err)}`,
+        };
+      }
+    }
+  );
+
+  // 导出零依赖单文件交互式 HTML 审片报告
+  ipcMain.handle(
+    'export:review-html-report',
+    async (
+      _e,
+      payload: {
+        projectName: string;
+        groups: ReviewExportGroupPayload[];
+      }
+    ) => {
+      if (!mainWindow) return { canceled: true };
+      const safeProj = (payload.projectName || 'LumenDiff审片报告').replace(
+        /[\\/:*?"<>|]/g,
+        '_'
+      );
+      const res = await dialog.showSaveDialog(mainWindow, {
+        title: '导出交互式审片报告 (.html)',
+        defaultPath: `${safeProj}_审片报告.html`,
+        filters: [{ name: '单文件交互式 HTML 审片报告 (*.html)', extensions: ['html'] }],
+      });
+      if (res.canceled || !res.filePath) return { canceled: true };
+      try {
+        const outPath = res.filePath.toLowerCase().endsWith('.html')
+          ? res.filePath
+          : `${res.filePath}.html`;
+        const out = await exportInteractiveHtmlReport(
+          outPath,
+          payload.projectName,
+          payload.groups || []
+        );
+        return {
+          canceled: false,
+          ok: true,
+          filePath: out.filePath,
+          groupCount: out.groupCount,
+        };
+      } catch (err: any) {
+        return {
+          canceled: false,
+          ok: false,
+          error: `导出交互式报告失败：${err?.message || String(err)}`,
+        };
+      }
+    }
   );
 
   // 一键批量导出多组 50/50 或当前中线拼接对比 PNG 图

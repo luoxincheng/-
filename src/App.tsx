@@ -7,16 +7,25 @@ import React, {
   useState,
 } from 'react';
 import {
+  AnnotationTool,
   AssetSortMode,
   CompareGroup,
   DockPosition,
+  GroupReviewData,
   HistoryPair,
   ImageAsset,
   ProjectFileData,
   RecentProject,
+  RedlineStroke,
+  ReviewPin,
+  ReviewStatus,
   ToastItem,
 } from './types';
 import { formatBytes, getBaseName, normalizeKey, samePath } from './utils';
+import {
+  buildReviewChecklistText,
+  getGroupReview,
+} from './reviewConstants';
 import { TitleBar } from './components/TitleBar';
 import { CompareViewport } from './components/CompareViewport';
 import { AssetDock } from './components/AssetDock';
@@ -24,6 +33,7 @@ import { DockDropOverlay } from './components/DockDropOverlay';
 import { MissingResourcesModal } from './components/MissingResourcesModal';
 import { ExportModal } from './components/ExportModal';
 import { ApiModal } from './components/ApiModal';
+import { ReviewDrawer } from './components/ReviewDrawer';
 
 const MAX_HISTORY_PAIRS = 40;
 const MAX_IMAGE_HISTORY = 30;
@@ -118,6 +128,22 @@ export default function App() {
   // 本地免 MCP AI API 与专属 Skill 管理弹窗
   const [apiModalOpen, setApiModalOpen] = useState(false);
 
+  // P0 美术审核批注与反馈抽屉状态
+  const [annotationBarOpen, setAnnotationBarOpen] = useState(false);
+  const [activeTool, setActiveTool] = useState<AnnotationTool>('pin');
+  const [showAnnotations, setShowAnnotations] = useState(true);
+  const [reviewDrawerOpen, setReviewDrawerOpen] = useState(false);
+  const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
+  const [focusPinSignal, setFocusPinSignal] = useState<{
+    pin: ReviewPin;
+    nonce: number;
+  } | null>(null);
+
+  const currentReview = useMemo(
+    () => getGroupReview(currentGroup),
+    [currentGroup]
+  );
+
   // Toast 通知
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
@@ -145,6 +171,17 @@ export default function App() {
   useEffect(() => {
     excludedFilesRef.current = excludedFiles;
   }, [excludedFiles]);
+
+  const pushToast = useCallback(
+    (text: string, type: ToastItem['type'] = 'info') => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, text, type }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 2800);
+    },
+    []
+  );
 
   // 更新当前激活对比组的字段（保证单源同步）
   const updateActiveGroup = useCallback(
@@ -178,6 +215,231 @@ export default function App() {
     },
     [updateActiveGroup]
   );
+
+  // ---------- P0 美术审核反馈数据操作 ----------
+  const updateActiveReview = useCallback(
+    (updater: (rev: GroupReviewData) => GroupReviewData) => {
+      updateActiveGroup((g) => {
+        const cur = getGroupReview(g);
+        return {
+          ...g,
+          review: {
+            ...updater(cur),
+            updatedAt: Date.now(),
+          },
+        };
+      });
+      setIsDirty(true);
+    },
+    [updateActiveGroup]
+  );
+
+  const handleChangeReviewStatus = useCallback(
+    (status: ReviewStatus) => {
+      updateActiveReview((rev) => ({ ...rev, status }));
+    },
+    [updateActiveReview]
+  );
+
+  const handleCreatePin = useCallback(
+    (x: number, y: number): ReviewPin => {
+      const existingPins = getGroupReview(compareGroups[activeGroupIndexRef.current]).pins;
+      const nextNumber =
+        existingPins.reduce((max, p) => Math.max(max, p.number || 0), 0) + 1;
+      const created: ReviewPin = {
+        id: `pin-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        number: nextNumber,
+        x,
+        y,
+        text: '',
+        severity: 'major',
+        tags: [],
+        resolved: false,
+        createdAt: Date.now(),
+      };
+      updateActiveReview((rev) => ({
+        ...rev,
+        status: rev.status === 'pending' ? 'changes_requested' : rev.status,
+        pins: [...rev.pins, created],
+      }));
+      setSelectedPinId(created.id);
+      return created;
+    },
+    [compareGroups, updateActiveReview]
+  );
+
+  const handleUpdatePin = useCallback(
+    (
+      pinId: string,
+      patch: Partial<
+        Pick<ReviewPin, 'text' | 'severity' | 'tags' | 'resolved' | 'x' | 'y'>
+      >
+    ) => {
+      updateActiveReview((rev) => ({
+        ...rev,
+        pins: rev.pins.map((p) => (p.id === pinId ? { ...p, ...patch } : p)),
+      }));
+    },
+    [updateActiveReview]
+  );
+
+  const handleToggleResolvePin = useCallback(
+    (pinId: string) => {
+      updateActiveReview((rev) => ({
+        ...rev,
+        pins: rev.pins.map((p) =>
+          p.id === pinId ? { ...p, resolved: !p.resolved } : p
+        ),
+      }));
+    },
+    [updateActiveReview]
+  );
+
+  const handleDeletePin = useCallback(
+    (pinId: string) => {
+      updateActiveReview((rev) => ({
+        ...rev,
+        pins: rev.pins.filter((p) => p.id !== pinId),
+      }));
+      setSelectedPinId((prev) => (prev === pinId ? null : prev));
+    },
+    [updateActiveReview]
+  );
+
+  const handleAddStroke = useCallback(
+    (stroke: RedlineStroke) => {
+      updateActiveReview((rev) => ({
+        ...rev,
+        strokes: [...rev.strokes, stroke],
+      }));
+    },
+    [updateActiveReview]
+  );
+
+  const handleUndoStroke = useCallback(() => {
+    updateActiveReview((rev) => {
+      if (rev.strokes.length === 0) return rev;
+      return {
+        ...rev,
+        strokes: rev.strokes.slice(0, -1),
+      };
+    });
+  }, [updateActiveReview]);
+
+  const handleClearStrokes = useCallback(() => {
+    updateActiveReview((rev) => ({ ...rev, strokes: [] }));
+    pushToast('已清空当前组红笔涂鸦', 'info');
+  }, [pushToast, updateActiveReview]);
+
+  const handleFocusPin = useCallback((pin: ReviewPin) => {
+    setSelectedPinId(pin.id);
+    setShowAnnotations(true);
+    setFocusPinSignal({ pin, nonce: Date.now() });
+  }, []);
+
+  const handleCopyReviewChecklist = useCallback(
+    async (scope: 'current' | 'all') => {
+      const text = buildReviewChecklistText(
+        projectName,
+        compareGroups,
+        scope === 'current' ? safeActiveIndex : undefined
+      );
+      try {
+        await navigator.clipboard.writeText(text);
+        pushToast('已复制结构化美术反馈清单到剪贴板', 'success');
+      } catch {
+        pushToast('复制失败，请重试', 'error');
+      }
+    },
+    [compareGroups, projectName, pushToast, safeActiveIndex]
+  );
+
+  const handleExportReviewFeedbackPng = useCallback(
+    async (scope: 'current' | 'all') => {
+      const targetGroups =
+        scope === 'current'
+          ? [
+              {
+                index: safeActiveIndex,
+                name: currentGroup?.name?.trim() || `第 ${safeActiveIndex + 1} 组`,
+                leftImage: currentGroup?.leftImage ?? null,
+                rightImage: currentGroup?.rightImage ?? null,
+                splitPosition,
+                review: currentReview,
+              },
+            ]
+          : compareGroups
+              .map((g, idx) => ({
+                index: idx,
+                name: g.name?.trim() || `第 ${idx + 1} 组`,
+                leftImage: g.leftImage,
+                rightImage: g.rightImage,
+                splitPosition: g.splitPosition,
+                review: getGroupReview(g),
+              }))
+              .filter((g) => g.leftImage || g.rightImage);
+
+      if (targetGroups.length === 0) {
+        pushToast('没有可导出的对比图', 'warning');
+        return;
+      }
+
+      pushToast('正在渲染高清带批注反馈图 (PNG)...', 'info');
+      const res = await window.api.exportReviewFeedbackPng({
+        projectName,
+        scope,
+        groups: targetGroups,
+      });
+      if (res.canceled) return;
+      if (res.ok) {
+        pushToast(
+          res.outputDir
+            ? `已批量导出 ${res.exportedCount || 0} 张审核反馈图`
+            : `已导出审核反馈图：${res.filePath ? getBaseName(res.filePath) : ''}`,
+          'success'
+        );
+        if (res.filePath) {
+          window.api.revealInExplorer(res.filePath);
+        } else if (res.outputDir) {
+          window.api.openFolderPath(res.outputDir);
+        }
+      } else if (res.error) {
+        pushToast(res.error, 'error');
+      }
+    },
+    [compareGroups, currentGroup, currentReview, projectName, pushToast, safeActiveIndex, splitPosition]
+  );
+
+  const handleExportReviewHtmlReport = useCallback(async () => {
+    const validGroups = compareGroups
+      .map((g, idx) => ({
+        index: idx,
+        name: g.name?.trim() || `第 ${idx + 1} 组`,
+        leftImage: g.leftImage,
+        rightImage: g.rightImage,
+        splitPosition: g.splitPosition,
+        review: getGroupReview(g),
+      }))
+      .filter((g) => g.leftImage || g.rightImage);
+
+    if (validGroups.length === 0) {
+      pushToast('当前没有可导出的对比组', 'warning');
+      return;
+    }
+
+    pushToast('正在打包单文件交互式 HTML 审片报告...', 'info');
+    const res = await window.api.exportReviewHtmlReport({
+      projectName,
+      groups: validGroups,
+    });
+    if (res.canceled) return;
+    if (res.ok) {
+      pushToast(`交互式审片报告已导出（含 ${res.groupCount || 0} 组）`, 'success');
+      if (res.filePath) window.api.revealInExplorer(res.filePath);
+    } else if (res.error) {
+      pushToast(res.error, 'error');
+    }
+  }, [compareGroups, projectName, pushToast]);
 
   // 切换到上一组对比（自动清理离开的末尾空组）
   const handlePrevGroup = useCallback(() => {
@@ -308,17 +570,6 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
-
-  const pushToast = useCallback(
-    (text: string, type: ToastItem['type'] = 'info') => {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, text, type }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 2800);
-    },
-    []
-  );
 
   // 资产列表（支持手动拖拽排序 + 修改时间 / 自然文件名 / 文件大小 / 格式等多种排序）
   const assetsList = useMemo(() => {
@@ -778,6 +1029,7 @@ export default function App() {
               rightImage: g.rightImage || null,
               splitPosition:
                 typeof g.splitPosition === 'number' ? g.splitPosition : 50,
+              ...(g.review ? { review: g.review } : {}),
             }))
           : [
               createEmptyCompareGroup(
@@ -1451,7 +1703,23 @@ export default function App() {
             activeEl.tagName === 'SELECT' ||
             activeEl.isContentEditable)
       );
-      if (inInput || exportModalState.open) return;
+      if (inInput || exportModalState.open || apiModalOpen) return;
+
+      // H 键一键显隐全部批注与图钉
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && key === 'h') {
+        e.preventDefault();
+        setShowAnnotations((prev) => !prev);
+        return;
+      }
+
+      // Ctrl+Z 撤销上一笔无损红笔涂鸦
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && key === 'z') {
+        if (annotationBarOpen && currentReview.strokes.length > 0) {
+          e.preventDefault();
+          handleUndoStroke();
+          return;
+        }
+      }
 
       if (
         (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowLeft') ||
@@ -1476,14 +1744,18 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
+    annotationBarOpen,
+    apiModalOpen,
     canGoNextGroup,
     canGoPrevGroup,
+    currentReview.strokes.length,
     exportModalState.open,
     handleNewProject,
     handleNextGroup,
     handleOpenProjectDialog,
     handlePrevGroup,
     handleSaveProject,
+    handleUndoStroke,
   ]);
 
   // 一键注册 .imgcmp 文件关联（支持双击直接打开）
@@ -2049,6 +2321,58 @@ export default function App() {
           recentProjects={recentProjects}
           onOpenRecentProject={openProjectByPath}
           isAssetDraggingGlobal={isAssetDraggingGlobal}
+          currentReview={currentReview}
+          annotationBarOpen={annotationBarOpen}
+          activeTool={activeTool}
+          showAnnotations={showAnnotations}
+          reviewDrawerOpen={reviewDrawerOpen}
+          selectedPinId={selectedPinId}
+          focusPinSignal={focusPinSignal}
+          onToggleAnnotationBar={() =>
+            setAnnotationBarOpen((prev) => {
+              const next = !prev;
+              if (next) setShowAnnotations(true);
+              return next;
+            })
+          }
+          onChangeActiveTool={(tool) => {
+            setActiveTool(tool);
+            if (tool !== 'pan') setShowAnnotations(true);
+          }}
+          onToggleShowAnnotations={() => setShowAnnotations((prev) => !prev)}
+          onToggleReviewDrawer={() => setReviewDrawerOpen((prev) => !prev)}
+          onSelectPin={setSelectedPinId}
+          onCreatePin={handleCreatePin}
+          onUpdatePin={handleUpdatePin}
+          onDeletePin={handleDeletePin}
+          onAddStroke={handleAddStroke}
+          onUndoStroke={handleUndoStroke}
+          onClearStrokes={handleClearStrokes}
+        />
+
+        {/* P0 美术审核反馈抽屉（智能避开资产栏一侧悬浮呈现） */}
+        <ReviewDrawer
+          open={reviewDrawerOpen}
+          dockPosition={dockPosition}
+          group={currentGroup}
+          groupIndex={safeActiveIndex}
+          totalGroups={compareGroups.length}
+          selectedPinId={selectedPinId}
+          onClose={() => setReviewDrawerOpen(false)}
+          onStartAddPin={() => {
+            setAnnotationBarOpen(true);
+            setActiveTool('pin');
+            setShowAnnotations(true);
+            pushToast('已切换至图钉工具，点击画面任意处添加反馈', 'info');
+          }}
+          onChangeStatus={handleChangeReviewStatus}
+          onFocusPin={handleFocusPin}
+          onToggleResolvePin={handleToggleResolvePin}
+          onUpdatePin={handleUpdatePin}
+          onDeletePin={handleDeletePin}
+          onCopyChecklist={handleCopyReviewChecklist}
+          onExportFeedbackPng={handleExportReviewFeedbackPng}
+          onExportHtmlReport={handleExportReviewHtmlReport}
         />
 
         <AssetDock

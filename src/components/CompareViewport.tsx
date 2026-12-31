@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
+  ArrowUpRight,
   Check,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Circle,
+  Eraser,
+  Eye,
+  EyeOff,
   Film,
   FolderOpen,
   Grid,
@@ -12,16 +17,38 @@ import {
   Image as ImageIcon,
   ImagePlus,
   Layers,
+  MapPin,
   Maximize2,
+  MessageSquareText,
+  MousePointer2,
+  PenTool,
   Pencil,
   Plus,
   RotateCcw,
   SplitSquareHorizontal,
+  Square,
   Trash2,
+  Undo2,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { CompareGroup, RecentProject } from '../types';
+import {
+  AnnotationTool,
+  CompareGroup,
+  GroupReviewData,
+  RecentProject,
+  RedlineStroke,
+  ReviewPin,
+  ReviewSeverity,
+} from '../types';
+import {
+  getGroupReview,
+  PRESET_ART_TAGS,
+  REDLINE_COLORS,
+  SEVERITY_META,
+  STATUS_META,
+} from '../reviewConstants';
 import {
   buildThumbUrl,
   formatDateTime,
@@ -64,6 +91,30 @@ interface CompareViewportProps {
   recentProjects: RecentProject[];
   onOpenRecentProject: (filePath: string) => void;
   isAssetDraggingGlobal: boolean;
+  // P0 美术审核批注与反馈控制
+  currentReview: GroupReviewData;
+  annotationBarOpen: boolean;
+  activeTool: AnnotationTool;
+  showAnnotations: boolean;
+  reviewDrawerOpen: boolean;
+  selectedPinId: string | null;
+  focusPinSignal: { pin: ReviewPin; nonce: number } | null;
+  onToggleAnnotationBar: () => void;
+  onChangeActiveTool: (tool: AnnotationTool) => void;
+  onToggleShowAnnotations: () => void;
+  onToggleReviewDrawer: () => void;
+  onSelectPin: (pinId: string | null) => void;
+  onCreatePin: (x: number, y: number) => ReviewPin;
+  onUpdatePin: (
+    pinId: string,
+    patch: Partial<
+      Pick<ReviewPin, 'text' | 'severity' | 'tags' | 'resolved' | 'x' | 'y'>
+    >
+  ) => void;
+  onDeletePin: (pinId: string) => void;
+  onAddStroke: (stroke: RedlineStroke) => void;
+  onUndoStroke: () => void;
+  onClearStrokes: () => void;
 }
 
 /**
@@ -102,11 +153,31 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
   recentProjects,
   onOpenRecentProject,
   isAssetDraggingGlobal,
+  currentReview,
+  annotationBarOpen,
+  activeTool,
+  showAnnotations,
+  reviewDrawerOpen,
+  selectedPinId,
+  focusPinSignal,
+  onToggleAnnotationBar,
+  onChangeActiveTool,
+  onToggleShowAnnotations,
+  onToggleReviewDrawer,
+  onSelectPin,
+  onCreatePin,
+  onUpdatePin,
+  onDeletePin,
+  onAddStroke,
+  onUndoStroke,
+  onClearStrokes,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const splitLineDomRef = useRef<HTMLDivElement | null>(null);
   const zoomLabelDomRef = useRef<HTMLSpanElement | null>(null);
+  const pinDomMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const pinPopoverDomRef = useRef<HTMLDivElement | null>(null);
 
   // 高频交互可变状态全部放进 Ref，避免高频触发 React 渲染
   const viewRef = useRef({
@@ -118,6 +189,31 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     height: 0,
     dpr: window.devicePixelRatio || 1,
   });
+
+  // 批注笔刷状态与实时绘制缓冲
+  const [redlineColor, setRedlineColor] = useState<string>('#ef4444');
+  const [redlineWidth, setRedlineWidth] = useState<number>(3.5);
+  const [openPinPopoverId, setOpenPinPopoverId] = useState<string | null>(null);
+  const [pulsePinId, setPulsePinId] = useState<string | null>(null);
+  const [popoverDraftText, setPopoverDraftText] = useState('');
+  const [popoverDraftSeverity, setPopoverDraftSeverity] =
+    useState<ReviewSeverity>('major');
+  const [popoverDraftTags, setPopoverDraftTags] = useState<string[]>([]);
+
+  const reviewRef = useRef<GroupReviewData>(currentReview);
+  reviewRef.current = currentReview;
+  const showAnnotationsRef = useRef<boolean>(showAnnotations);
+  showAnnotationsRef.current = showAnnotations;
+  const draftStrokeRef = useRef<RedlineStroke | null>(null);
+  const draggingPinRef = useRef<{
+    pinId: string;
+    moved: boolean;
+    startClientX: number;
+    startClientY: number;
+  } | null>(null);
+  const focusAnimRef = useRef<number | null>(null);
+  const openPinPopoverIdRef = useRef<string | null>(openPinPopoverId);
+  openPinPopoverIdRef.current = openPinPopoverId;
 
   const [isZoomedForFullRes, setIsZoomedForFullRes] = useState(false);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
@@ -212,7 +308,40 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     setEditingGroupIdx(null);
   };
 
-  // 同步分割线 DOM 位置与缩放标签（严格对齐物理像素网格，消除亚像素闪烁）
+  // 计算主参照图像在当前视口中的绘制矩形（供红笔矢量、图钉坐标、聚焦动画共享，保证 0 漂移）
+  const getReferenceImageRect = () => {
+    const v = viewRef.current;
+    const refBmp = leftBitmapRef.current || rightBitmapRef.current;
+    if (!refBmp || v.width <= 0 || v.height <= 0) return null;
+    const marginW = v.width * 0.92;
+    const marginH = v.height * 0.88;
+    const fitScale = Math.min(marginW / refBmp.width, marginH / refBmp.height);
+    const drawW = refBmp.width * fitScale * v.scale;
+    const drawH = refBmp.height * fitScale * v.scale;
+    const x = v.width * 0.5 + v.panX - drawW * 0.5;
+    const y = v.height * 0.5 + v.panY - drawH * 0.5;
+    return { x, y, w: drawW, h: drawH };
+  };
+
+  const clientToNormalizedImagePoint = (
+    clientX: number,
+    clientY: number
+  ): { x: number; y: number } | null => {
+    const stage = stageRef.current;
+    const imgRect = getReferenceImageRect();
+    if (!stage || !imgRect || imgRect.w <= 0 || imgRect.h <= 0) return null;
+    const stageRect = stage.getBoundingClientRect();
+    const sx = clientX - stageRect.left;
+    const sy = clientY - stageRect.top;
+    const nx = (sx - imgRect.x) / imgRect.w;
+    const ny = (sy - imgRect.y) / imgRect.h;
+    return {
+      x: Math.max(0, Math.min(1, nx)),
+      y: Math.max(0, Math.min(1, ny)),
+    };
+  };
+
+  // 同步分割线 DOM、缩放标签、编号图钉与图钉气泡坐标（全部直接驱动 GPU translate3d，零 React 重渲染）
   const syncDomOverlays = () => {
     const v = viewRef.current;
     const splitX = Math.round(((v.splitPct / 100) * v.width) * v.dpr) / v.dpr;
@@ -222,6 +351,136 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     if (zoomLabelDomRef.current) {
       zoomLabelDomRef.current.textContent = `${Math.round(v.scale * 100)}%`;
     }
+
+    const imgRect = getReferenceImageRect();
+    if (!imgRect) return;
+
+    for (const pin of reviewRef.current.pins) {
+      const el = pinDomMapRef.current.get(pin.id);
+      if (el) {
+        const px = imgRect.x + pin.x * imgRect.w;
+        const py = imgRect.y + pin.y * imgRect.h;
+        el.style.transform = `translate3d(${px}px, ${py}px, 0)`;
+      }
+    }
+
+    if (openPinPopoverIdRef.current && pinPopoverDomRef.current) {
+      const activePin = reviewRef.current.pins.find(
+        (p) => p.id === openPinPopoverIdRef.current
+      );
+      if (activePin) {
+        const px = imgRect.x + activePin.x * imgRect.w;
+        const py = imgRect.y + activePin.y * imgRect.h;
+        const popW = 286;
+        const popH = 264;
+        const placeLeft = px + popW + 24 > v.width;
+        const left = Math.max(
+          14,
+          Math.min(v.width - popW - 14, placeLeft ? px - popW - 18 : px + 18)
+        );
+        const top = Math.max(58, Math.min(v.height - popH - 64, py - 24));
+        pinPopoverDomRef.current.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+      }
+    }
+  };
+
+  // 绘制单条无损红笔矢量笔画（在 GPU Canvas 同帧直出）
+  const drawSingleStroke = (
+    ctx: CanvasRenderingContext2D,
+    st: RedlineStroke,
+    imgRect: { x: number; y: number; w: number; h: number }
+  ) => {
+    if (!st.points || st.points.length === 0) return;
+    const scaleRatio = Math.max(0.75, Math.min(2.4, Math.sqrt(viewRef.current.scale)));
+    const lw = (st.width || 3.5) * scaleRatio;
+
+    ctx.save();
+    ctx.strokeStyle = st.color || '#ef4444';
+    ctx.fillStyle = st.color || '#ef4444';
+    ctx.lineWidth = lw;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetY = 1;
+
+    if (st.tool === 'pen') {
+      if (st.points.length === 1) {
+        const p0 = st.points[0];
+        ctx.beginPath();
+        ctx.arc(imgRect.x + p0.x * imgRect.w, imgRect.y + p0.y * imgRect.h, lw * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        const p0 = st.points[0];
+        ctx.moveTo(imgRect.x + p0.x * imgRect.w, imgRect.y + p0.y * imgRect.h);
+        for (let i = 1; i < st.points.length - 1; i++) {
+          const cur = st.points[i];
+          const nxt = st.points[i + 1];
+          const cx = imgRect.x + cur.x * imgRect.w;
+          const cy = imgRect.y + cur.y * imgRect.h;
+          const mx = imgRect.x + ((cur.x + nxt.x) * 0.5) * imgRect.w;
+          const my = imgRect.y + ((cur.y + nxt.y) * 0.5) * imgRect.h;
+          ctx.quadraticCurveTo(cx, cy, mx, my);
+        }
+        const last = st.points[st.points.length - 1];
+        ctx.lineTo(imgRect.x + last.x * imgRect.w, imgRect.y + last.y * imgRect.h);
+        ctx.stroke();
+      }
+    } else if (st.tool === 'arrow' && st.points.length >= 2) {
+      const a = st.points[0];
+      const b = st.points[st.points.length - 1];
+      const x1 = imgRect.x + a.x * imgRect.w;
+      const y1 = imgRect.y + a.y * imgRect.h;
+      const x2 = imgRect.x + b.x * imgRect.w;
+      const y2 = imgRect.y + b.y * imgRect.h;
+      const angle = Math.atan2(y2 - y1, x2 - x1);
+      const headLen = Math.max(13, lw * 3.8);
+
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(
+        x2 - headLen * Math.cos(angle - Math.PI / 6),
+        y2 - headLen * Math.sin(angle - Math.PI / 6)
+      );
+      ctx.lineTo(
+        x2 - headLen * Math.cos(angle + Math.PI / 6),
+        y2 - headLen * Math.sin(angle + Math.PI / 6)
+      );
+      ctx.closePath();
+      ctx.fill();
+    } else if (st.tool === 'rect' && st.points.length >= 2) {
+      const a = st.points[0];
+      const b = st.points[st.points.length - 1];
+      const rx = imgRect.x + Math.min(a.x, b.x) * imgRect.w;
+      const ry = imgRect.y + Math.min(a.y, b.y) * imgRect.h;
+      const rw = Math.abs(b.x - a.x) * imgRect.w;
+      const rh = Math.abs(b.y - a.y) * imgRect.h;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(rx, ry, rw, rh, 4);
+      } else {
+        ctx.rect(rx, ry, rw, rh);
+      }
+      ctx.stroke();
+    } else if (st.tool === 'ellipse' && st.points.length >= 2) {
+      const a = st.points[0];
+      const b = st.points[st.points.length - 1];
+      const cx = imgRect.x + ((a.x + b.x) * 0.5) * imgRect.w;
+      const cy = imgRect.y + ((a.y + b.y) * 0.5) * imgRect.h;
+      const rx = Math.max(1, Math.abs(b.x - a.x) * imgRect.w * 0.5);
+      const ry = Math.max(1, Math.abs(b.y - a.y) * imgRect.h * 0.5);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
   };
 
   // 核心 GPU Canvas 绘制函数
@@ -297,7 +556,20 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
       ctx.restore();
     }
 
-    // 3. 按住鼠标左键期间：直接在物理像素坐标系绘制严格 1 物理像素极细线（稳态不散、零闪烁）
+    // 3. 叠加无损红笔矢量批注层（与画面同帧绘制，缩放平移零漂移）
+    if (showAnnotationsRef.current) {
+      const imgRect = getReferenceImageRect();
+      if (imgRect) {
+        for (const st of reviewRef.current.strokes) {
+          drawSingleStroke(ctx, st, imgRect);
+        }
+        if (draftStrokeRef.current) {
+          drawSingleStroke(ctx, draftStrokeRef.current, imgRect);
+        }
+      }
+    }
+
+    // 4. 按住鼠标左键期间：直接在物理像素坐标系绘制严格 1 物理像素极细线（稳态不散、零闪烁）
     if (isDraggingSplitRef.current) {
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -320,8 +592,9 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     scheduleDraw();
   }, [splitPosition, scheduleDraw]);
 
-  // 切换对比组时自动复位缩放与平移并重绘，保证每组切入即居中呈现
+  // 切换对比组时自动复位缩放、平移并关闭图钉编辑气泡
   useEffect(() => {
+    setOpenPinPopoverId(null);
     viewRef.current.scale = 1;
     viewRef.current.panX = 0;
     viewRef.current.panY = 0;
@@ -329,10 +602,72 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     scheduleDraw();
   }, [activeGroupIndex, scheduleDraw]);
 
-  // 纹理更新（加载完成 / 热更新完成 / 切换工程）立即重绘
+  // 纹理更新、红笔/图钉变更或显隐切换时立即重绘并同步图钉坐标
   useEffect(() => {
     scheduleDraw();
-  }, [leftGpu.bitmap, rightGpu.bitmap, hasAnyImage, scheduleDraw]);
+  }, [
+    leftGpu.bitmap,
+    rightGpu.bitmap,
+    hasAnyImage,
+    currentReview,
+    showAnnotations,
+    openPinPopoverId,
+    scheduleDraw,
+  ]);
+
+  // 从反馈面板点击编号图钉时，丝滑平滑缩放并聚焦居中定位到该局部细节
+  useEffect(() => {
+    if (!focusPinSignal) return;
+    const { pin } = focusPinSignal;
+    const refBmp = leftBitmapRef.current || rightBitmapRef.current;
+    const v = viewRef.current;
+    if (!refBmp || v.width <= 0 || v.height <= 0) return;
+
+    if (focusAnimRef.current !== null) {
+      cancelAnimationFrame(focusAnimRef.current);
+      focusAnimRef.current = null;
+    }
+
+    const targetScale = Math.max(v.scale, 2.2);
+    const fitScale = Math.min((v.width * 0.92) / refBmp.width, (v.height * 0.88) / refBmp.height);
+    const targetDrawW = refBmp.width * fitScale * targetScale;
+    const targetDrawH = refBmp.height * fitScale * targetScale;
+    const targetPanX = (0.5 - pin.x) * targetDrawW;
+    const targetPanY = (0.5 - pin.y) * targetDrawH;
+
+    const startScale = v.scale;
+    const startPanX = v.panX;
+    const startPanY = v.panY;
+    const startTime = performance.now();
+    const duration = 280;
+
+    setIsZoomedForFullRes(true);
+    setPulsePinId(pin.id);
+    const pulseTimer = window.setTimeout(() => setPulsePinId(null), 1200);
+
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      v.scale = startScale + (targetScale - startScale) * eased;
+      v.panX = startPanX + (targetPanX - startPanX) * eased;
+      v.panY = startPanY + (targetPanY - startPanY) * eased;
+      scheduleDraw();
+      if (t < 1) {
+        focusAnimRef.current = requestAnimationFrame(step);
+      } else {
+        focusAnimRef.current = null;
+      }
+    };
+    focusAnimRef.current = requestAnimationFrame(step);
+
+    return () => {
+      window.clearTimeout(pulseTimer);
+      if (focusAnimRef.current !== null) {
+        cancelAnimationFrame(focusAnimRef.current);
+        focusAnimRef.current = null;
+      }
+    };
+  }, [focusPinSignal, scheduleDraw]);
 
   // 监听视口尺寸变化（窗口缩放、资产栏四边切换或拖拽调尺寸）
   useEffect(() => {
@@ -418,9 +753,125 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     };
   }, [isPanning, scheduleDraw]);
 
+  const openPinPopover = (pin: ReviewPin) => {
+    onSelectPin(pin.id);
+    setOpenPinPopoverId(pin.id);
+    setPopoverDraftText(pin.text);
+    setPopoverDraftSeverity(pin.severity);
+    setPopoverDraftTags([...pin.tags]);
+  };
+
+  const commitPinPopover = () => {
+    if (!openPinPopoverId) return;
+    onUpdatePin(openPinPopoverId, {
+      text: popoverDraftText.trim(),
+      severity: popoverDraftSeverity,
+      tags: popoverDraftTags,
+    });
+    setOpenPinPopoverId(null);
+  };
+
   const handleStageMouseDown = (e: React.MouseEvent) => {
     if (!hasAnyImage) return;
-    if (e.button === 1 || (e.button === 0 && (viewRef.current.scale > 1 || e.shiftKey))) {
+
+    // 如果点在图钉气泡外，先收起气泡
+    if (
+      openPinPopoverId &&
+      pinPopoverDomRef.current &&
+      !pinPopoverDomRef.current.contains(e.target as Node)
+    ) {
+      commitPinPopover();
+    }
+
+    // 中键或按住 Shift 始终支持画布平移
+    if (e.button === 1 || (e.button === 0 && e.shiftKey)) {
+      e.preventDefault();
+      panStartRef.current = {
+        x: e.clientX,
+        y: e.clientY,
+        panX: viewRef.current.panX,
+        panY: viewRef.current.panY,
+      };
+      setIsPanning(true);
+      return;
+    }
+
+    if (e.button !== 0) return;
+
+    // 处于批注模式时响应图钉/红笔绘制
+    if (annotationBarOpen && activeTool !== 'pan') {
+      const pt = clientToNormalizedImagePoint(e.clientX, e.clientY);
+      if (!pt) return;
+
+      if (activeTool === 'pin') {
+        e.preventDefault();
+        if (!showAnnotations) onToggleShowAnnotations();
+        const created = onCreatePin(pt.x, pt.y);
+        openPinPopover(created);
+        return;
+      }
+
+      if (
+        activeTool === 'pen' ||
+        activeTool === 'arrow' ||
+        activeTool === 'rect' ||
+        activeTool === 'ellipse'
+      ) {
+        e.preventDefault();
+        if (!showAnnotations) onToggleShowAnnotations();
+        const newStroke: RedlineStroke = {
+          id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          tool: activeTool,
+          color: redlineColor,
+          width: redlineWidth,
+          points: [pt, pt],
+        };
+        draftStrokeRef.current = newStroke;
+        scheduleDraw();
+
+        const onDrawMove = (ev: MouseEvent) => {
+          const curPt = clientToNormalizedImagePoint(ev.clientX, ev.clientY);
+          if (!curPt || !draftStrokeRef.current) return;
+          if (draftStrokeRef.current.tool === 'pen') {
+            const pts = draftStrokeRef.current.points;
+            const prev = pts[pts.length - 1];
+            const dist = Math.hypot(curPt.x - prev.x, curPt.y - prev.y);
+            if (dist >= 0.0018) {
+              pts.push(curPt);
+              scheduleDraw();
+            }
+          } else {
+            draftStrokeRef.current.points = [
+              draftStrokeRef.current.points[0],
+              curPt,
+            ];
+            scheduleDraw();
+          }
+        };
+
+        const onDrawUp = () => {
+          window.removeEventListener('mousemove', onDrawMove);
+          window.removeEventListener('mouseup', onDrawUp);
+          const finished = draftStrokeRef.current;
+          draftStrokeRef.current = null;
+          if (finished && finished.points.length >= 2) {
+            const a = finished.points[0];
+            const b = finished.points[finished.points.length - 1];
+            const span = Math.hypot(b.x - a.x, b.y - a.y);
+            if (finished.tool === 'pen' || span >= 0.005) {
+              onAddStroke(finished);
+            }
+          }
+          scheduleDraw();
+        };
+
+        window.addEventListener('mousemove', onDrawMove, { passive: true });
+        window.addEventListener('mouseup', onDrawUp);
+        return;
+      }
+    }
+
+    if (viewRef.current.scale > 1) {
       e.preventDefault();
       panStartRef.current = {
         x: e.clientX,
@@ -430,6 +881,53 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
       };
       setIsPanning(true);
     }
+  };
+
+  // 拖拽微调已有图钉坐标
+  const handlePinMouseDown = (e: React.MouseEvent, pin: ReviewPin) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+
+    draggingPinRef.current = {
+      pinId: pin.id,
+      moved: false,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+    };
+
+    const onMove = (ev: MouseEvent) => {
+      const state = draggingPinRef.current;
+      if (!state) return;
+      if (
+        !state.moved &&
+        Math.hypot(ev.clientX - state.startClientX, ev.clientY - state.startClientY) < 4
+      ) {
+        return;
+      }
+      state.moved = true;
+      const pt = clientToNormalizedImagePoint(ev.clientX, ev.clientY);
+      if (pt) {
+        onUpdatePin(pin.id, { x: pt.x, y: pt.y });
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      const state = draggingPinRef.current;
+      draggingPinRef.current = null;
+      if (state && !state.moved) {
+        if (openPinPopoverId === pin.id) {
+          commitPinPopover();
+        } else {
+          openPinPopover(pin);
+        }
+      }
+    };
+
+    window.addEventListener('mousemove', onMove, { passive: true });
+    window.addEventListener('mouseup', onUp);
   };
 
   // 以光标位置为锚点的丝滑滚轮缩放（零 React 重渲染）
@@ -546,7 +1044,9 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
         ref={stageRef}
         className={`viewport-stage ${showCheckerboard ? 'checkerboard' : ''} ${
           isPanning ? 'panning' : ''
-        } ${isDraggingSplit ? 'dragging-split' : ''}`}
+        } ${isDraggingSplit ? 'dragging-split' : ''} ${
+          annotationBarOpen && activeTool !== 'pan' ? `tool-${activeTool}` : ''
+        }`}
         onMouseDown={handleStageMouseDown}
         onWheel={handleWheel}
       >
@@ -659,6 +1159,281 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
               </div>
             </div>
 
+            {/* 顶部悬浮极简红笔批注工具条（仅开启批注模式时优雅浮现，非批注态画布 100% 纯净） */}
+            {annotationBarOpen && (
+              <div
+                className="annotation-floating-bar"
+                onMouseDown={(e) => e.stopPropagation()}
+                onWheel={(e) => e.stopPropagation()}
+              >
+                <div className="anno-tool-group">
+                  {(
+                    [
+                      { id: 'pan', label: '浏览', icon: MousePointer2 },
+                      { id: 'pin', label: '图钉', icon: MapPin },
+                      { id: 'pen', label: '红笔', icon: PenTool },
+                      { id: 'arrow', label: '箭头', icon: ArrowUpRight },
+                      { id: 'rect', label: '框选', icon: Square },
+                      { id: 'ellipse', label: '圈选', icon: Circle },
+                    ] as const
+                  ).map(({ id, label, icon: Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`anno-tool-btn ${activeTool === id ? 'active' : ''}`}
+                      onClick={() => onChangeActiveTool(id)}
+                      title={label}
+                    >
+                      <Icon size={13} />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="toolbar-divider" />
+
+                {/* 颜色选择 */}
+                <div className="anno-color-group">
+                  {REDLINE_COLORS.map((c) => (
+                    <button
+                      key={c.value}
+                      type="button"
+                      className={`anno-color-dot ${
+                        redlineColor === c.value ? 'active' : ''
+                      }`}
+                      style={{ background: c.value }}
+                      onClick={() => setRedlineColor(c.value)}
+                      title={c.label}
+                    />
+                  ))}
+                </div>
+
+                {/* 线宽选择 */}
+                <div className="anno-width-group">
+                  {[
+                    { w: 2.2, label: '细' },
+                    { w: 3.8, label: '中' },
+                    { w: 6, label: '粗' },
+                  ].map((item) => (
+                    <button
+                      key={item.w}
+                      type="button"
+                      className={`anno-width-btn ${
+                        redlineWidth === item.w ? 'active' : ''
+                      }`}
+                      onClick={() => setRedlineWidth(item.w)}
+                      title={`笔触${item.label}`}
+                    >
+                      <span
+                        style={{
+                          width: item.w + 2,
+                          height: item.w + 2,
+                          borderRadius: '50%',
+                          background: 'currentColor',
+                          display: 'block',
+                        }}
+                      />
+                    </button>
+                  ))}
+                </div>
+
+                <div className="toolbar-divider" />
+
+                <button
+                  type="button"
+                  className="anno-icon-btn"
+                  disabled={currentReview.strokes.length === 0}
+                  onClick={onUndoStroke}
+                  title="撤销上一笔涂鸦 (Ctrl+Z)"
+                >
+                  <Undo2 size={13} />
+                </button>
+                <button
+                  type="button"
+                  className={`anno-icon-btn ${!showAnnotations ? 'active' : ''}`}
+                  onClick={onToggleShowAnnotations}
+                  title={showAnnotations ? '隐藏全部批注与图钉 (H)' : '显示全部批注与图钉 (H)'}
+                >
+                  {showAnnotations ? <Eye size={13} /> : <EyeOff size={13} />}
+                </button>
+                <button
+                  type="button"
+                  className="anno-icon-btn danger"
+                  disabled={currentReview.strokes.length === 0}
+                  onClick={onClearStrokes}
+                  title="清空本组红笔涂鸦"
+                >
+                  <Eraser size={13} />
+                </button>
+              </div>
+            )}
+
+            {/* 画布编号图钉层（由 rAF translate3d 零重渲染精准定位） */}
+            {showAnnotations && currentReview.pins.length > 0 && (
+              <div className="canvas-pins-layer">
+                {currentReview.pins.map((pin) => {
+                  const sev = SEVERITY_META[pin.severity] || SEVERITY_META.major;
+                  const isSel = pin.id === selectedPinId || pin.id === openPinPopoverId;
+                  const isPulse = pin.id === pulsePinId;
+                  const bg = pin.resolved ? 'var(--accent-green)' : sev.color;
+                  return (
+                    <div
+                      key={pin.id}
+                      ref={(el) => {
+                        if (el) pinDomMapRef.current.set(pin.id, el);
+                        else pinDomMapRef.current.delete(pin.id);
+                      }}
+                      className={`canvas-pin-marker ${isSel ? 'selected' : ''} ${
+                        pin.resolved ? 'resolved' : ''
+                      } ${isPulse ? 'pulse' : ''}`}
+                      style={{ background: bg }}
+                      onMouseDown={(e) => handlePinMouseDown(e, pin)}
+                      title={`#${pin.number} [${sev.label}] ${pin.text || '点击编辑意见 · 拖拽微调位置'}`}
+                    >
+                      {pin.resolved ? (
+                        <Check size={12} strokeWidth={3} />
+                      ) : (
+                        <span>{pin.number}</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* 贴靠选中图钉的极简玻璃态意见编辑气泡 */}
+            {showAnnotations &&
+              openPinPopoverId &&
+              (() => {
+                const activePin = currentReview.pins.find(
+                  (p) => p.id === openPinPopoverId
+                );
+                if (!activePin) return null;
+                return (
+                  <div
+                    ref={pinPopoverDomRef}
+                    className="pin-floating-popover"
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onWheel={(e) => e.stopPropagation()}
+                  >
+                    <div className="pin-popover-head">
+                      <span className="pin-popover-title">
+                        意见 #{activePin.number}
+                      </span>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button
+                          type="button"
+                          className="review-card-icon-btn danger"
+                          title="删除图钉"
+                          onClick={() => {
+                            onDeletePin(activePin.id);
+                            setOpenPinPopoverId(null);
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="review-card-icon-btn"
+                          title="关闭"
+                          onClick={commitPinPopover}
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <textarea
+                      className="review-textarea"
+                      rows={3}
+                      autoFocus
+                      value={popoverDraftText}
+                      placeholder="写下此处的美术修改意见（Ctrl+Enter 保存）..."
+                      onChange={(e) => setPopoverDraftText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                          e.preventDefault();
+                          commitPinPopover();
+                        } else if (e.key === 'Escape') {
+                          setOpenPinPopoverId(null);
+                        }
+                      }}
+                    />
+
+                    <div className="review-sev-row">
+                      {(['critical', 'major', 'minor'] as ReviewSeverity[]).map(
+                        (sv) => {
+                          const m = SEVERITY_META[sv];
+                          const active = popoverDraftSeverity === sv;
+                          return (
+                            <button
+                              key={sv}
+                              type="button"
+                              className={`sev-choice-btn ${active ? 'active' : ''}`}
+                              style={
+                                active
+                                  ? {
+                                      borderColor: m.color,
+                                      color: m.color,
+                                      background: m.bg,
+                                    }
+                                  : undefined
+                              }
+                              onClick={() => setPopoverDraftSeverity(sv)}
+                            >
+                              {m.label}
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
+
+                    <div className="review-tags-picker">
+                      {PRESET_ART_TAGS.map((tag) => {
+                        const active = popoverDraftTags.includes(tag);
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            className={`review-tag-chip ${active ? 'active' : ''}`}
+                            onClick={() =>
+                              setPopoverDraftTags((prev) =>
+                                prev.includes(tag)
+                                  ? prev.filter((t) => t !== tag)
+                                  : [...prev, tag]
+                              )
+                            }
+                          >
+                            {tag}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="review-editor-btns">
+                      <button
+                        type="button"
+                        className="mini-action-btn"
+                        onClick={() => {
+                          onUpdatePin(activePin.id, {
+                            resolved: !activePin.resolved,
+                          });
+                        }}
+                      >
+                        {activePin.resolved ? '标为待改' : '标为已解'}
+                      </button>
+                      <button
+                        type="button"
+                        className="review-save-mini-btn"
+                        onClick={commitPinPopover}
+                      >
+                        确定
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
             {/* 底部悬浮极简控制胶囊 */}
             <div className="viewport-toolbar">
               <button
@@ -717,6 +1492,48 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
               >
                 <Grid size={13} />
                 透明格
+              </button>
+
+              <div className="toolbar-divider" />
+
+              <button
+                type="button"
+                className={`toolbar-btn ${annotationBarOpen ? 'active' : ''}`}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleAnnotationBar();
+                }}
+                title="开启/关闭红笔涂鸦与图钉批注工具条（快捷键 H 显隐批注）"
+              >
+                <PenTool size={13} />
+                批注
+              </button>
+
+              <button
+                type="button"
+                className={`toolbar-btn ${reviewDrawerOpen ? 'active' : ''}`}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleReviewDrawer();
+                }}
+                title="展开/收起美术审核反馈清单与导出面板"
+              >
+                <span
+                  className="verdict-mini-dot"
+                  style={{
+                    background:
+                      STATUS_META[currentReview.status || 'pending'].color,
+                  }}
+                />
+                <MessageSquareText size={13} />
+                <span>反馈</span>
+                {currentReview.pins.filter((p) => !p.resolved).length > 0 && (
+                  <span className="toolbar-count-pill">
+                    {currentReview.pins.filter((p) => !p.resolved).length}
+                  </span>
+                )}
               </button>
 
               <div className="toolbar-divider" />
@@ -809,6 +1626,9 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
                     )
                   : null;
                 const displayName = g.name?.trim() || `第 ${idx + 1} 组`;
+                const gReview = getGroupReview(g);
+                const gStatusMeta = STATUS_META[gReview.status];
+                const gOpenPins = gReview.pins.filter((p) => !p.resolved).length;
 
                 return (
                   <div
@@ -859,6 +1679,14 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
                     <span className="group-row-index">
                       {String(idx + 1).padStart(2, '0')}
                     </span>
+
+                    <span
+                      className="verdict-mini-dot"
+                      style={{ background: gStatusMeta.color }}
+                      title={`审核状态：${gStatusMeta.label}${
+                        gOpenPins > 0 ? `（${gOpenPins} 条待改）` : ''
+                      }`}
+                    />
 
                     <div className="group-row-thumbs">
                       <div className="group-mini-slot">

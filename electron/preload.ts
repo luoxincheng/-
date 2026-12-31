@@ -146,6 +146,15 @@ const api = {
     splitMode: 'current' | 'half';
     drawDividerLine: boolean;
   }) => ipcRenderer.invoke('export:batch-split-images', payload),
+  exportReviewFeedbackPng: (payload: {
+    projectName: string;
+    scope: 'current' | 'all';
+    groups: any[];
+  }) => ipcRenderer.invoke('export:review-feedback-png', payload),
+  exportReviewHtmlReport: (payload: {
+    projectName: string;
+    groups: any[];
+  }) => ipcRenderer.invoke('export:review-html-report', payload),
   saveExportedVideo: (payload: {
     defaultFileName: string;
     ext: 'mp4' | 'webm';
