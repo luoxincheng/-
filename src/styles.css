@@ -2773,15 +2773,17 @@ select {
   background: var(--bg-elevated);
 }
 
-/* ============ Toast 极简微提示 ============ */
+/* ============ Toast 极简微提示（居中轻浮于顶栏下方，永不遮挡抽屉与资产栏） ============ */
 .toast-stack {
   position: fixed;
-  bottom: 20px;
-  left: 20px;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 250;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  align-items: center;
+  gap: 6px;
   pointer-events: none;
 }
 
@@ -3588,13 +3590,16 @@ select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
 .review-pin-card-left {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .review-pin-num {
@@ -3615,6 +3620,8 @@ select {
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .review-pin-card-actions {
@@ -3820,4 +3827,265 @@ select {
 
 .review-export-btn.primary:hover {
   filter: brightness(1.08);
+}
+
+
+/* ============ v1.3.0 单图全画布热区、图1/图2归属切换、AI预审徽章与团队标签库 ============ */
+.drop-zones-overlay.single {
+  grid-template-columns: 1fr;
+}
+
+.drop-zone-half.full.hovered {
+  border-color: var(--accent-primary);
+  background: rgba(99, 102, 241, 0.16);
+  box-shadow: inset 0 0 48px rgba(99, 102, 241, 0.18);
+  transform: scale(0.994);
+}
+
+.drop-zone-badge.full {
+  background: var(--accent-primary);
+}
+
+.anno-target-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 99px;
+  background: var(--bg-app);
+  border: 1px solid var(--border-subtle);
+}
+
+.anno-target-btn {
+  height: 22px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 99px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.anno-target-btn.left.active {
+  background: var(--accent-left);
+  color: #ffffff;
+}
+
+.anno-target-btn.right.active {
+  background: var(--accent-right);
+  color: #ffffff;
+}
+
+.review-target-bar {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.review-target-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.review-target-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.review-target-inline {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.target-filter-pill {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 99px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.target-filter-pill.active {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary-soft);
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+
+.target-filter-pill.left.active {
+  border-color: rgba(59, 130, 246, 0.55);
+  background: rgba(59, 130, 246, 0.18);
+  color: var(--accent-left);
+}
+
+.target-filter-pill.right.active {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.18);
+  color: var(--accent-right);
+}
+
+.pin-target-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pin-target-badge.left {
+  background: rgba(59, 130, 246, 0.18);
+  color: var(--accent-left);
+}
+
+.pin-target-badge.right {
+  background: rgba(245, 158, 11, 0.18);
+  color: var(--accent-right);
+}
+
+.pin-ai-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(168, 85, 247, 0.18);
+  color: #c084fc;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pin-accept-ai-btn {
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.14);
+  color: var(--accent-green);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-right: 2px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pin-accept-ai-btn:hover {
+  background: rgba(34, 197, 94, 0.25);
+}
+
+.canvas-pin-marker.ai-draft {
+  box-shadow: 0 0 0 2px rgba(168, 85, 247, 0.72), 0 3px 12px rgba(0, 0, 0, 0.45);
+}
+
+/* 自定义团队审核标签库内联管理面板 */
+.team-tags-panel {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.team-tags-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.team-template-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.team-tpl-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.team-tpl-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.team-tags-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 92px;
+  overflow-y: auto;
+}
+
+.team-tag-editable {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 8px;
+  border-radius: 99px;
+  background: var(--accent-primary-soft);
+  color: var(--accent-primary);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.team-tag-editable button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.team-tag-editable button:hover {
+  opacity: 1;
+}
+
+.team-tag-add-row {
+  display: flex;
+  gap: 6px;
+}
+
+.team-tag-add-row input {
+  flex: 1;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.team-tag-add-row input:focus {
+  border-color: var(--accent-primary);
 }

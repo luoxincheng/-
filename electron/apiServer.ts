@@ -434,6 +434,15 @@ export class LocalAiApiServer {
           includeBase64: Boolean(args.includeBase64),
         });
 
+      case 'get_review_feedback':
+        return this.hooks.dispatchRendererCommand('review_get', args);
+
+      case 'set_review_status':
+        return this.hooks.dispatchRendererCommand('review_status', args);
+
+      case 'manage_review_pins':
+        return this.hooks.dispatchRendererCommand('review_pins', args);
+
       default:
         throw new Error(`未知的 AI 动作名：${toolName}`);
     }
@@ -526,6 +535,19 @@ export class LocalAiApiServer {
       return;
     }
 
+    // GET /api/v1/review
+    if (method === 'GET' && pathname === '/api/v1/review') {
+      const groupIdxParam = url.searchParams.get('groupIndex');
+      const args: Record<string, any> = {};
+      if (groupIdxParam !== null && groupIdxParam !== '') {
+        const parsedIdx = parseInt(groupIdxParam, 10);
+        if (!Number.isNaN(parsedIdx)) args.groupIndex = parsedIdx;
+      }
+      const data = await this.executeUnifiedAction('get_review_feedback', args);
+      this.sendJson(res, 200, { ok: true, data });
+      return;
+    }
+
     if (method !== 'POST') {
       this.sendJson(res, 404, {
         ok: false,
@@ -612,6 +634,12 @@ export class LocalAiApiServer {
           break;
         case '/api/v1/capture':
           result = await this.executeUnifiedAction('capture_window', body);
+          break;
+        case '/api/v1/review/status':
+          result = await this.executeUnifiedAction('set_review_status', body);
+          break;
+        case '/api/v1/review/pins':
+          result = await this.executeUnifiedAction('manage_review_pins', body);
           break;
         default:
           this.sendJson(res, 404, {

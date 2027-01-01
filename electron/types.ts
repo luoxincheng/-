@@ -29,25 +29,29 @@ export interface HistoryPair {
 
 export type ReviewStatus = 'pending' | 'approved' | 'changes_requested';
 export type ReviewSeverity = 'critical' | 'major' | 'minor';
+export type ReviewTarget = 'left' | 'right';
 
 export interface ReviewPin {
   id: string;
   number: number;
   x: number;
   y: number;
+  target?: ReviewTarget;
   text: string;
   severity: ReviewSeverity;
   tags: string[];
   resolved: boolean;
+  aiGenerated?: boolean;
   createdAt: number;
 }
 
 export interface RedlineStroke {
   id: string;
   tool: 'pen' | 'arrow' | 'rect' | 'ellipse';
+  target?: ReviewTarget;
   color: string;
   width: number;
-  points: { x: number; y: number }[];
+  points: { x: number; y: number; p?: number }[];
 }
 
 export interface GroupReviewData {
@@ -112,6 +116,7 @@ export interface ProjectFileData {
   customAssetOrder?: string[];
   history: HistoryPair[];
   imageHistory: string[];
+  customReviewTags?: string[];
   relativePaths?: RelativeProjectPaths;
   viewSettings?: {
     showCheckerboard: boolean;

@@ -141,6 +141,36 @@ LumenDiff 内置了本机回环 HTTP REST API（默认 `http://127.0.0.1:17890`�
 ```
 - 返回图片宽高、保存路径（如传入 `savePath`）及可选 `dataUrl`（如 `includeBase64: true`）。视觉大模型可直接读取截图继续分析图像差异。
 
+### 3.10 美术审核反馈读写与 AI 预审草稿图钉（人机协同审图）
+- 读取审核状态与反馈：`GET /api/v1/review`（可选 `?groupIndex=0`）
+- 设置审核结论：`POST /api/v1/review/status`
+  ```json
+  { "groupIndex": 0, "status": "changes_requested" }
+  ```
+  `status` 可选：`approved`（通过）| `changes_requested`（需修改）| `pending`（待定）。
+- 写入 AI 预审草稿图钉：`POST /api/v1/review/pins`
+  ```json
+  {
+    "action": "batch_add",
+    "groupIndex": 0,
+    "openDrawer": true,
+    "pins": [
+      {
+        "x": 0.48,
+        "y": 0.36,
+        "target": "right",
+        "severity": "critical",
+        "text": "右手手指关节结构透视略显僵硬，建议重绘",
+        "tags": ["结构/透视", "穿模/AI瑕疵"],
+        "aiGenerated": true
+      }
+    ]
+  }
+  ```
+  - `target`：`"left"` 表示归属图 1，`"right"` 表示归属图 2（滑动中线时按归属图层实时遮罩覆盖/显隐）。
+  - `aiGenerated: true` 会在桌面端显示「AI预审」标识，美术审核人员可一键点击「采纳」转为正式意见或删改。
+  - `action` 同时支持 `"add"`、`"update"`（需 `pinId`）、`"delete"`（需 `pinId`）、`"clear"`。
+
 ---
 
 ## 4. 零依赖 Python CLI 快捷用法

@@ -346,6 +346,106 @@ export function buildFunctionCallingTools(): OpenAIToolDefinition[] {
         },
       },
     },
+    {
+      type: 'function',
+      function: {
+        name: 'get_review_feedback',
+        description:
+          '读取当前组或全部对比组的美术审核结论、全部编号图钉意见（含图1/图2归属、AI预审标记、标签与已解决状态）及红笔涂鸦计数。',
+        parameters: {
+          type: 'object',
+          properties: {
+            groupIndex: {
+              type: 'integer',
+              minimum: 0,
+              maximum: 11,
+              description: '可选，仅查询指定对比组；省略则返回全部对比组的审核信息',
+            },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'set_review_status',
+        description: '设置指定对比组的美术审核结论（approved 通过 / changes_requested 需修改 / pending 待定）。',
+        parameters: {
+          type: 'object',
+          properties: {
+            status: {
+              type: 'string',
+              enum: ['approved', 'changes_requested', 'pending'],
+              description: '审核结论状态',
+            },
+            groupIndex: {
+              type: 'integer',
+              minimum: 0,
+              maximum: 11,
+              description: '目标对比组索引，默认当前激活组',
+            },
+          },
+          required: ['status'],
+          additionalProperties: false,
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'manage_review_pins',
+        description:
+          '向对比画布新增、批量写入、更新或删除美术审核图钉意见（支持指定 target: left/right 归属图1或图2，以及 aiGenerated: true 标记为 AI 预审草稿供人工复核采纳）。',
+        parameters: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['add', 'batch_add', 'update', 'delete', 'clear'],
+              description: '操作类型，默认 add',
+            },
+            groupIndex: {
+              type: 'integer',
+              minimum: 0,
+              maximum: 11,
+              description: '目标对比组索引，默认当前激活组',
+            },
+            openDrawer: {
+              type: 'boolean',
+              description: '写入后是否自动展开右侧反馈面板供审核员复核，默认 true',
+            },
+            pinId: { type: 'string', description: 'update / delete 时的图钉 ID' },
+            x: { type: 'number', minimum: 0, maximum: 1, description: '相对图像宽度归一化 X 坐标 (0~1)' },
+            y: { type: 'number', minimum: 0, maximum: 1, description: '相对图像高度归一化 Y 坐标 (0~1)' },
+            target: { type: 'string', enum: ['left', 'right'], description: '归属图 1 (left) 还是图 2 (right)' },
+            text: { type: 'string', description: '具体美术修改意见' },
+            severity: { type: 'string', enum: ['critical', 'major', 'minor'], description: '严重程度' },
+            tags: { type: 'array', items: { type: 'string' }, description: '审核标签数组' },
+            resolved: { type: 'boolean', description: '是否已解决' },
+            aiGenerated: { type: 'boolean', description: '是否标记为 AI 预审草稿（默认 true）' },
+            pins: {
+              type: 'array',
+              description: 'batch_add 时的批量图钉对象数组',
+              items: {
+                type: 'object',
+                properties: {
+                  x: { type: 'number', minimum: 0, maximum: 1 },
+                  y: { type: 'number', minimum: 0, maximum: 1 },
+                  target: { type: 'string', enum: ['left', 'right'] },
+                  text: { type: 'string' },
+                  severity: { type: 'string', enum: ['critical', 'major', 'minor'] },
+                  tags: { type: 'array', items: { type: 'string' } },
+                  aiGenerated: { type: 'boolean' },
+                },
+                required: ['x', 'y', 'text'],
+              },
+            },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
   ];
 }
 
@@ -647,6 +747,47 @@ export function buildOpenApiSpec(baseUrl: string, requireAuth: boolean) {
           responses: { '200': { description: '截图信息' } },
         },
       },
+      '/api/v1/review': {
+        get: {
+          operationId: 'getReviewFeedback',
+          summary: '获取对比组美术审核结论与图钉反馈清单',
+          responses: { '200': { description: '审核反馈 JSON' } },
+        },
+      },
+      '/api/v1/review/status': {
+        post: {
+          operationId: 'setReviewStatus',
+          summary: '设置对比组审核结论（通过 / 需修改 / 待定）',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: buildFunctionCallingTools().find(
+                  (t) => t.function.name === 'set_review_status'
+                )!.function.parameters,
+              },
+            },
+          },
+          responses: { '200': { description: '结论已更新' } },
+        },
+      },
+      '/api/v1/review/pins': {
+        post: {
+          operationId: 'manageReviewPins',
+          summary: '新增/批量写入/更新/删除图钉反馈（支持图1/图2归属与AI预审草稿）',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: buildFunctionCallingTools().find(
+                  (t) => t.function.name === 'manage_review_pins'
+                )!.function.parameters,
+              },
+            },
+          },
+          responses: { '200': { description: '图钉已更新' } },
+        },
+      },
     },
   };
 }
@@ -676,7 +817,8 @@ API 根地址：${baseUrl}${authNote}
 8. 保存/打开工程：POST ${baseUrl}/api/v1/project/save 或 /api/v1/project/open  Body: {"filePath":"...imgcmp"}
 9. 批量导出拼接图：POST ${baseUrl}/api/v1/export/split-images  Body: {"outputDir":"输出目录","splitMode":"half"}
 10. 截取当前对比画面：POST ${baseUrl}/api/v1/capture  Body: {"savePath":"截图.png","includeBase64":false}
-11. 获取完整专属 Skill 或 Function Calling 定义：GET ${baseUrl}/api/v1/skill 或 GET ${baseUrl}/api/v1/tools
+11. 读写美术审核反馈（AI 预审图钉）：GET ${baseUrl}/api/v1/review、POST ${baseUrl}/api/v1/review/status、POST ${baseUrl}/api/v1/review/pins  Body: {"action":"batch_add","pins":[{"x":0.45,"y":0.32,"target":"right","severity":"critical","text":"手部透视异常","tags":["结构/透视"],"aiGenerated":true}]}
+12. 获取完整专属 Skill 或 Function Calling 定义：GET ${baseUrl}/api/v1/skill 或 GET ${baseUrl}/api/v1/tools
 
 当你需要帮我展示图像对比效果、批量编排 A/B 对比图或检查画面差异时，请直接调用上述接口。`;
 }

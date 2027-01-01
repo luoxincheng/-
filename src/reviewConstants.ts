@@ -12,6 +12,53 @@ export const PRESET_ART_TAGS = [
   '规范',
 ] as const;
 
+export const TEAM_TAG_TEMPLATES: { id: string; name: string; tags: string[] }[] = [
+  {
+    id: 'general',
+    name: '通用美术',
+    tags: [...PRESET_ART_TAGS],
+  },
+  {
+    id: 'character',
+    name: '角色原画',
+    tags: ['头身比例', '五官神态', '手部结构', '服饰褶皱', '剪影轮廓', '光影层次', '质感细节', '穿模/AI瑕疵'],
+  },
+  {
+    id: '3d-pbr',
+    name: '3D / 材质贴图',
+    tags: ['法线接缝', '金属度/粗糙度', '穿模/破面', 'UV拉伸', 'AO脏黑', '贴图精度', '剪影剪裁', '命名规范'],
+  },
+  {
+    id: 'ui-design',
+    name: 'UI 界面',
+    tags: ['像素对齐', '留白间距', '字号层级', '对比度可读', '图标统一', '切图白边', '暗色适配', '多语言溢出'],
+  },
+];
+
+const CUSTOM_TAGS_STORAGE_KEY = 'lumendiff.customReviewTags.v1';
+
+export function loadSavedReviewTags(): string[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_TAGS_STORAGE_KEY);
+    if (!raw) return [...PRESET_ART_TAGS];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+    }
+  } catch {
+    // fallback
+  }
+  return [...PRESET_ART_TAGS];
+}
+
+export function saveReviewTags(tags: string[]) {
+  try {
+    localStorage.setItem(CUSTOM_TAGS_STORAGE_KEY, JSON.stringify(tags));
+  } catch {
+    // ignore
+  }
+}
+
 export const REDLINE_COLORS = [
   { label: '审核红', value: '#ef4444' },
   { label: '琥珀黄', value: '#f59e0b' },
@@ -89,7 +136,7 @@ export function getGroupReview(group: CompareGroup | undefined): GroupReviewData
 }
 
 /**
- * 一键生成结构化文字反馈清单（Markdown / 纯文本通用，可直接贴进飞书、微信、Jira、TAPD）
+ * 一键生成结构化文字反馈清单（含图1/图2归属与 AI 预审标识）
  */
 export function buildReviewChecklistText(
   projectName: string,
@@ -113,9 +160,7 @@ export function buildReviewChecklistText(
     const leftName = group.leftImage ? getBaseName(group.leftImage) : '未指定';
     const rightName = group.rightImage ? getBaseName(group.rightImage) : '未指定';
 
-    lines.push(
-      `■ ${gName}  [${statusInfo.emoji} ${statusInfo.label}]`
-    );
+    lines.push(`■ ${gName}  [${statusInfo.emoji} ${statusInfo.label}]`);
     lines.push(`  图1(左): ${leftName}  |  图2(右): ${rightName}`);
 
     if (rev.pins.length === 0) {
@@ -128,9 +173,11 @@ export function buildReviewChecklistText(
       for (const pin of rev.pins) {
         const sev = SEVERITY_META[pin.severity] || SEVERITY_META.major;
         const doneMark = pin.resolved ? '[已解决] ' : '';
+        const aiMark = pin.aiGenerated ? '[AI预审] ' : '';
+        const targetMark = pin.target === 'right' ? '[图2] ' : '[图1] ';
         const tagText = pin.tags.length > 0 ? ` (${pin.tags.join('、')})` : '';
         lines.push(
-          `  #${pin.number} ${doneMark}[${sev.label}]${tagText}：${pin.text || '（无文字描述）'}`
+          `  #${pin.number} ${targetMark}${doneMark}${aiMark}[${sev.label}]${tagText}：${pin.text || '（无文字描述）'}`
         );
       }
     }

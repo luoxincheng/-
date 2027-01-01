@@ -861,8 +861,6 @@ export const AssetDock: React.FC<AssetDockProps> = ({
                     const idx = virtualCalc.startIndex + localIdx;
                     const ver = fileVersions[normalizeKey(item.path)] || 0;
                     const thumbUrl = buildThumbUrl(item.path, ver, 320);
-                    const isLeft = samePath(leftImage, item.path);
-                    const isRight = samePath(rightImage, item.path);
                     const itemKey = normalizeKey(item.path);
                     const isSelected = selectedKeys.has(itemKey);
                     const isBeingDragged = draggingKeySet.has(itemKey);
@@ -897,9 +895,7 @@ export const AssetDock: React.FC<AssetDockProps> = ({
                         key={item.path}
                         data-asset-path={item.path}
                         style={cardStyle}
-                        className={`asset-card ${isLeft ? 'is-left' : ''} ${
-                          isRight ? 'is-right' : ''
-                        } ${isSelected ? 'is-selected' : ''} ${
+                        className={`asset-card ${isSelected ? 'is-selected' : ''} ${
                           isBeingDragged ? 'is-reordering' : ''
                         } ${dropClass}`}
                         draggable
@@ -925,7 +921,7 @@ export const AssetDock: React.FC<AssetDockProps> = ({
                             anchorKeyRef.current = k;
                           }
                           const menuW = 246;
-                          const menuH = 196;
+                          const menuH = 140;
                           const x = Math.min(e.clientX, window.innerWidth - menuW - 8);
                           const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
                           setContextMenu({
@@ -934,7 +930,7 @@ export const AssetDock: React.FC<AssetDockProps> = ({
                             targetPath: item.path,
                           });
                         }}
-                        title={`${item.path}\n单击选中 · Shift 连选 · Ctrl 加减选 · Ctrl+A 全选 · 按 Delete 移除\n在资产栏内拖拽可插队重新排序 · 拖至画布左/右区直接对比`}
+                        title={`${item.path}\n拖拽到画布进行显示或对比 · 单击/Shift/Ctrl 多选 · 按 Delete 移除`}
                       >
                         <div className="asset-thumb-box" style={{ flex: 1, minHeight: 0, aspectRatio: 'auto' }}>
                           {thumbUrl && (
@@ -946,39 +942,11 @@ export const AssetDock: React.FC<AssetDockProps> = ({
                               loading="lazy"
                             />
                           )}
-                          {(isLeft || isRight) && (
-                            <div className="asset-slot-badges">
-                              {isLeft && <span className="asset-slot-pill left">图1</span>}
-                              {isRight && (
-                                <span className="asset-slot-pill right">图2</span>
-                              )}
-                            </div>
-                          )}
                           {isSelected && (
                             <div className="asset-selected-check" aria-hidden="true">
                               <Check size={11} strokeWidth={3} />
                             </div>
                           )}
-                          <div className="asset-hover-actions">
-                            <button
-                              className="slot-assign-btn left"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onAssignSlot('left', item.path);
-                              }}
-                            >
-                              设为图1
-                            </button>
-                            <button
-                              className="slot-assign-btn right"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onAssignSlot('right', item.path);
-                              }}
-                            >
-                              设为图2
-                            </button>
-                          </div>
                         </div>
                         <div className="asset-info">
                           <div className="asset-name">{item.name}</div>
@@ -1117,7 +1085,7 @@ export const AssetDock: React.FC<AssetDockProps> = ({
                         fontWeight: 500,
                       }}
                     >
-                      最近使用过的单图（可拖拽或一键切换）
+                      最近使用过的单图（拖拽到画布进行比对）
                     </div>
                     <div className="asset-grid vertical">
                       {historyImagesAssets.map((item) => {
@@ -1141,26 +1109,6 @@ export const AssetDock: React.FC<AssetDockProps> = ({
                                   loading="lazy"
                                 />
                               )}
-                              <div className="asset-hover-actions">
-                                <button
-                                  className="slot-assign-btn left"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onAssignSlot('left', item.path);
-                                  }}
-                                >
-                                  图1
-                                </button>
-                                <button
-                                  className="slot-assign-btn right"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onAssignSlot('right', item.path);
-                                  }}
-                                >
-                                  图2
-                                </button>
-                              </div>
                             </div>
                             <div className="asset-info">
                               <div className="asset-name">{item.name}</div>
@@ -1206,40 +1154,6 @@ export const AssetDock: React.FC<AssetDockProps> = ({
                 <div className="menu-divider" />
               </>
             )}
-
-          {selectedOrderedPaths.length <= 1 && (
-            <>
-              <button
-                type="button"
-                className="menu-item"
-                onClick={() => {
-                  const p = contextMenu.targetPath;
-                  setContextMenu(null);
-                  onAssignSlot('left', p);
-                }}
-              >
-                <span className="menu-item-left">
-                  <SplitSquareHorizontal size={14} />
-                  设为当前组 图 1
-                </span>
-              </button>
-              <button
-                type="button"
-                className="menu-item"
-                onClick={() => {
-                  const p = contextMenu.targetPath;
-                  setContextMenu(null);
-                  onAssignSlot('right', p);
-                }}
-              >
-                <span className="menu-item-left">
-                  <SplitSquareHorizontal size={14} />
-                  设为当前组 图 2
-                </span>
-              </button>
-              <div className="menu-divider" />
-            </>
-          )}
 
           <button
             type="button"

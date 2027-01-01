@@ -151,10 +151,8 @@ const api = {
     scope: 'current' | 'all';
     groups: any[];
   }) => ipcRenderer.invoke('export:review-feedback-png', payload),
-  exportReviewHtmlReport: (payload: {
-    projectName: string;
-    groups: any[];
-  }) => ipcRenderer.invoke('export:review-html-report', payload),
+  exportReviewHtmlReport: (payload: Record<string, any>) =>
+    ipcRenderer.invoke('export:review-html-report', payload),
   saveExportedVideo: (payload: {
     defaultFileName: string;
     ext: 'mp4' | 'webm';

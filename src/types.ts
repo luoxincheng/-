@@ -29,6 +29,7 @@ export interface HistoryPair {
 
 export type ReviewStatus = 'pending' | 'approved' | 'changes_requested';
 export type ReviewSeverity = 'critical' | 'major' | 'minor';
+export type ReviewTarget = 'left' | 'right';
 export type AnnotationTool = 'pan' | 'pin' | 'pen' | 'arrow' | 'rect' | 'ellipse';
 
 export interface ReviewPin {
@@ -36,19 +37,22 @@ export interface ReviewPin {
   number: number;
   x: number;
   y: number;
+  target?: ReviewTarget;
   text: string;
   severity: ReviewSeverity;
   tags: string[];
   resolved: boolean;
+  aiGenerated?: boolean;
   createdAt: number;
 }
 
 export interface RedlineStroke {
   id: string;
   tool: 'pen' | 'arrow' | 'rect' | 'ellipse';
+  target?: ReviewTarget;
   color: string;
   width: number;
-  points: { x: number; y: number }[];
+  points: { x: number; y: number; p?: number }[];
 }
 
 export interface GroupReviewData {
@@ -92,6 +96,7 @@ export interface ProjectFileData {
   customAssetOrder?: string[];
   history: HistoryPair[];
   imageHistory: string[];
+  customReviewTags?: string[];
   viewSettings?: {
     showCheckerboard: boolean;
     theme: 'dark' | 'light';
@@ -297,6 +302,18 @@ declare global {
       }>;
       exportReviewHtmlReport: (payload: {
         projectName: string;
+        activeGroupIndex: number;
+        theme: 'dark' | 'light';
+        showCheckerboard: boolean;
+        showAnnotations: boolean;
+        reviewDrawerOpen: boolean;
+        dockPosition: DockPosition;
+        dockSize: number;
+        dockCollapsed: boolean;
+        assetSortMode: AssetSortMode;
+        directories: string[];
+        assets: ImageAsset[];
+        history: HistoryPair[];
         groups: {
           index: number;
           name: string;

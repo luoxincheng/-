@@ -18,13 +18,17 @@ import {
   RecentProject,
   RedlineStroke,
   ReviewPin,
+  ReviewSeverity,
   ReviewStatus,
+  ReviewTarget,
   ToastItem,
 } from './types';
 import { formatBytes, getBaseName, normalizeKey, samePath } from './utils';
 import {
   buildReviewChecklistText,
   getGroupReview,
+  loadSavedReviewTags,
+  saveReviewTags,
 } from './reviewConstants';
 import { TitleBar } from './components/TitleBar';
 import { CompareViewport } from './components/CompareViewport';
@@ -131,6 +135,10 @@ export default function App() {
   // P0 美术审核批注与反馈抽屉状态
   const [annotationBarOpen, setAnnotationBarOpen] = useState(false);
   const [activeTool, setActiveTool] = useState<AnnotationTool>('pin');
+  const [annotationTarget, setAnnotationTarget] = useState<ReviewTarget>('left');
+  const [customReviewTags, setCustomReviewTags] = useState<string[]>(() =>
+    loadSavedReviewTags()
+  );
   const [showAnnotations, setShowAnnotations] = useState(true);
   const [reviewDrawerOpen, setReviewDrawerOpen] = useState(false);
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
@@ -138,6 +146,14 @@ export default function App() {
     pin: ReviewPin;
     nonce: number;
   } | null>(null);
+
+  const hasBothImages = Boolean(leftImage && rightImage);
+
+  const handleChangeCustomReviewTags = useCallback((nextTags: string[]) => {
+    setCustomReviewTags(nextTags);
+    saveReviewTags(nextTags);
+    setIsDirty(true);
+  }, []);
 
   const currentReview = useMemo(
     () => getGroupReview(currentGroup),
@@ -154,6 +170,7 @@ export default function App() {
   const rightImageRef = useRef<string | null>(rightImage);
   const activeGroupIndexRef = useRef<number>(safeActiveIndex);
   const excludedFilesRef = useRef<string[]>(excludedFiles);
+  const assetsListRef = useRef<ImageAsset[]>([]);
   const hotFlashTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -242,7 +259,7 @@ export default function App() {
   );
 
   const handleCreatePin = useCallback(
-    (x: number, y: number): ReviewPin => {
+    (x: number, y: number, target: ReviewTarget = 'left'): ReviewPin => {
       const existingPins = getGroupReview(compareGroups[activeGroupIndexRef.current]).pins;
       const nextNumber =
         existingPins.reduce((max, p) => Math.max(max, p.number || 0), 0) + 1;
@@ -251,6 +268,7 @@ export default function App() {
         number: nextNumber,
         x,
         y,
+        target,
         text: '',
         severity: 'major',
         tags: [],
@@ -272,7 +290,10 @@ export default function App() {
     (
       pinId: string,
       patch: Partial<
-        Pick<ReviewPin, 'text' | 'severity' | 'tags' | 'resolved' | 'x' | 'y'>
+        Pick<
+          ReviewPin,
+          'text' | 'severity' | 'tags' | 'resolved' | 'x' | 'y' | 'target' | 'aiGenerated'
+        >
       >
     ) => {
       updateActiveReview((rev) => ({
@@ -427,9 +448,21 @@ export default function App() {
       return;
     }
 
-    pushToast('正在打包单文件交互式 HTML 审片报告...', 'info');
+    pushToast('正在打包与当前界面一致的只读交互式 HTML...', 'info');
     const res = await window.api.exportReviewHtmlReport({
       projectName,
+      activeGroupIndex: safeActiveIndex,
+      theme,
+      showCheckerboard,
+      showAnnotations,
+      reviewDrawerOpen,
+      dockPosition,
+      dockSize,
+      dockCollapsed,
+      assetSortMode,
+      directories,
+      assets: assetsListRef.current,
+      history,
       groups: validGroups,
     });
     if (res.canceled) return;
@@ -439,7 +472,22 @@ export default function App() {
     } else if (res.error) {
       pushToast(res.error, 'error');
     }
-  }, [compareGroups, projectName, pushToast]);
+  }, [
+    assetSortMode,
+    compareGroups,
+    directories,
+    dockCollapsed,
+    dockPosition,
+    dockSize,
+    history,
+    projectName,
+    pushToast,
+    reviewDrawerOpen,
+    safeActiveIndex,
+    showAnnotations,
+    showCheckerboard,
+    theme,
+  ]);
 
   // 切换到上一组对比（自动清理离开的末尾空组）
   const handlePrevGroup = useCallback(() => {
@@ -616,6 +664,8 @@ export default function App() {
       }
     });
   }, [assetsMap, assetSortMode, customAssetOrder]);
+
+  assetsListRef.current = assetsList;
 
   // 切换资产排序方式
   const handleChangeAssetSortMode = useCallback(
@@ -797,12 +847,32 @@ export default function App() {
   const swapImages = useCallback(() => {
     const l = leftImageRef.current;
     const r = rightImageRef.current;
-    setLeftImage(r);
-    setRightImage(l);
+    updateActiveGroup((g) => {
+      const rev = g.review;
+      const swappedReview = rev
+        ? {
+            ...rev,
+            pins: (rev.pins || []).map((p) => ({
+              ...p,
+              target: (p.target === 'right' ? 'left' : 'right') as ReviewTarget,
+            })),
+            strokes: (rev.strokes || []).map((s) => ({
+              ...s,
+              target: (s.target === 'right' ? 'left' : 'right') as ReviewTarget,
+            })),
+          }
+        : undefined;
+      return {
+        ...g,
+        leftImage: r,
+        rightImage: l,
+        ...(swappedReview ? { review: swappedReview } : {}),
+      };
+    });
     setIsDirty(true);
     recordHistory(r, l);
-    pushToast('已对调图 1 与图 2', 'info');
-  }, [pushToast, recordHistory]);
+    pushToast('已对调图 1 与图 2（对应批注已同步跟随）', 'info');
+  }, [pushToast, recordHistory, updateActiveGroup]);
 
   const restoreHistoryPair = useCallback(
     (pair: HistoryPair) => {
@@ -980,6 +1050,7 @@ export default function App() {
       ...(customAssetOrder.length > 0 ? { customAssetOrder } : {}),
       history,
       imageHistory,
+      customReviewTags,
       viewSettings: {
         showCheckerboard,
         theme,
@@ -1002,6 +1073,7 @@ export default function App() {
     customAssetOrder,
     history,
     imageHistory,
+    customReviewTags,
     showCheckerboard,
     theme,
   ]);
@@ -1076,6 +1148,9 @@ export default function App() {
       );
       setHistory(Array.isArray(data.history) ? data.history : []);
       setImageHistory(Array.isArray(data.imageHistory) ? data.imageHistory : []);
+      if (Array.isArray(data.customReviewTags) && data.customReviewTags.length > 0) {
+        setCustomReviewTags(data.customReviewTags);
+      }
 
       // 重新扫描工程里保存的目录和独立文件（自动跳过已从项目排除的图片）
       const nextMap: Record<string, ImageAsset> = {};
@@ -2192,6 +2267,181 @@ export default function App() {
           };
         }
 
+        case 'review_get': {
+          if (typeof args.groupIndex === 'number') {
+            const idx = Math.floor(args.groupIndex);
+            const g = compareGroups[idx];
+            if (!g) throw new Error(`找不到对比组索引 ${idx}`);
+            const rev = getGroupReview(g);
+            return {
+              groupIndex: idx,
+              name: g.name || `第 ${idx + 1} 组`,
+              status: rev.status,
+              pins: rev.pins,
+              strokeCount: rev.strokes.length,
+            };
+          }
+          return {
+            activeGroupIndex: safeActiveIndex,
+            customReviewTags,
+            groups: compareGroups.map((g, idx) => {
+              const rev = getGroupReview(g);
+              return {
+                groupIndex: idx,
+                name: g.name || `第 ${idx + 1} 组`,
+                status: rev.status,
+                pins: rev.pins,
+                strokeCount: rev.strokes.length,
+              };
+            }),
+          };
+        }
+
+        case 'review_status': {
+          const valid: ReviewStatus[] = ['approved', 'changes_requested', 'pending'];
+          const st = args.status as ReviewStatus;
+          if (!valid.includes(st)) {
+            throw new Error(`无效的审核结论：${String(args.status)}`);
+          }
+          const targetIdx =
+            typeof args.groupIndex === 'number'
+              ? Math.floor(args.groupIndex)
+              : safeActiveIndex;
+          if (targetIdx < 0 || targetIdx >= compareGroups.length) {
+            throw new Error(`无效的对比组索引：${targetIdx}`);
+          }
+          setCompareGroups((prev) =>
+            prev.map((g, i) =>
+              i === targetIdx
+                ? {
+                    ...g,
+                    review: { ...getGroupReview(g), status: st, updatedAt: Date.now() },
+                  }
+                : g
+            )
+          );
+          setIsDirty(true);
+          pushToast('AI 已更新审核结论', 'info');
+          return { groupIndex: targetIdx, status: st };
+        }
+
+        case 'review_pins': {
+          const action = String(args.action || 'add');
+          const targetIdx =
+            typeof args.groupIndex === 'number'
+              ? Math.floor(args.groupIndex)
+              : safeActiveIndex;
+          if (targetIdx < 0 || targetIdx >= compareGroups.length) {
+            throw new Error(`无效的对比组索引：${targetIdx}`);
+          }
+          const targetGroup = compareGroups[targetIdx];
+          const curRev = getGroupReview(targetGroup);
+
+          const buildPinFromInput = (raw: any, num: number): ReviewPin => {
+            const sev: ReviewSeverity =
+              raw.severity === 'critical' || raw.severity === 'minor'
+                ? raw.severity
+                : 'major';
+            const tgt: ReviewTarget = raw.target === 'right' ? 'right' : 'left';
+            return {
+              id: `pin-ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              number: num,
+              x: Math.max(0, Math.min(1, Number(raw.x ?? 0.5))),
+              y: Math.max(0, Math.min(1, Number(raw.y ?? 0.5))),
+              target: tgt,
+              text: String(raw.text || ''),
+              severity: sev,
+              tags: Array.isArray(raw.tags)
+                ? raw.tags.filter((t: unknown): t is string => typeof t === 'string')
+                : [],
+              resolved: Boolean(raw.resolved),
+              aiGenerated: raw.aiGenerated !== false,
+              createdAt: Date.now(),
+            };
+          };
+
+          let nextPins = [...curRev.pins];
+          let addedPins: ReviewPin[] = [];
+
+          if (action === 'add') {
+            const nextNum =
+              nextPins.reduce((m, p) => Math.max(m, p.number || 0), 0) + 1;
+            const created = buildPinFromInput(args, nextNum);
+            nextPins.push(created);
+            addedPins = [created];
+          } else if (action === 'batch_add') {
+            const list = Array.isArray(args.pins) ? args.pins : [];
+            if (list.length === 0) throw new Error('batch_add 时 pins 不能为空');
+            let num = nextPins.reduce((m, p) => Math.max(m, p.number || 0), 0);
+            for (const raw of list) {
+              num += 1;
+              const created = buildPinFromInput(raw, num);
+              nextPins.push(created);
+              addedPins.push(created);
+            }
+          } else if (action === 'update') {
+            const id = String(args.pinId || '');
+            if (!id) throw new Error('update 需要提供 pinId');
+            nextPins = nextPins.map((p) => {
+              if (p.id !== id) return p;
+              return {
+                ...p,
+                ...(typeof args.text === 'string' ? { text: args.text } : {}),
+                ...(args.severity === 'critical' ||
+                args.severity === 'major' ||
+                args.severity === 'minor'
+                  ? { severity: args.severity }
+                  : {}),
+                ...(args.target === 'left' || args.target === 'right'
+                  ? { target: args.target }
+                  : {}),
+                ...(Array.isArray(args.tags) ? { tags: args.tags } : {}),
+                ...(typeof args.resolved === 'boolean' ? { resolved: args.resolved } : {}),
+                ...(typeof args.aiGenerated === 'boolean'
+                  ? { aiGenerated: args.aiGenerated }
+                  : {}),
+              };
+            });
+          } else if (action === 'delete') {
+            const id = String(args.pinId || '');
+            nextPins = nextPins.filter((p) => p.id !== id);
+          } else if (action === 'clear') {
+            nextPins = [];
+          } else {
+            throw new Error(`不支持的 review_pins action: ${action}`);
+          }
+
+          setCompareGroups((prev) =>
+            prev.map((g, i) =>
+              i === targetIdx
+                ? {
+                    ...g,
+                    review: {
+                      ...getGroupReview(g),
+                      status:
+                        addedPins.length > 0 && getGroupReview(g).status === 'pending'
+                          ? 'changes_requested'
+                          : getGroupReview(g).status,
+                      pins: nextPins,
+                      updatedAt: Date.now(),
+                    },
+                  }
+                : g
+            )
+          );
+          setIsDirty(true);
+          if (addedPins.length > 0) {
+            setShowAnnotations(true);
+            if (args.openDrawer !== false) setReviewDrawerOpen(true);
+            pushToast(`AI 已写入 ${addedPins.length} 条预审反馈图钉`, 'success');
+          }
+          return {
+            groupIndex: targetIdx,
+            totalPins: nextPins.length,
+            addedPins,
+          };
+        }
+
         default:
           throw new Error(`未支持的渲染层指令：${command}`);
       }
@@ -2324,6 +2574,8 @@ export default function App() {
           currentReview={currentReview}
           annotationBarOpen={annotationBarOpen}
           activeTool={activeTool}
+          annotationTarget={annotationTarget}
+          customTags={customReviewTags}
           showAnnotations={showAnnotations}
           reviewDrawerOpen={reviewDrawerOpen}
           selectedPinId={selectedPinId}
@@ -2339,6 +2591,7 @@ export default function App() {
             setActiveTool(tool);
             if (tool !== 'pan') setShowAnnotations(true);
           }}
+          onChangeAnnotationTarget={setAnnotationTarget}
           onToggleShowAnnotations={() => setShowAnnotations((prev) => !prev)}
           onToggleReviewDrawer={() => setReviewDrawerOpen((prev) => !prev)}
           onSelectPin={setSelectedPinId}
@@ -2357,13 +2610,26 @@ export default function App() {
           group={currentGroup}
           groupIndex={safeActiveIndex}
           totalGroups={compareGroups.length}
+          hasBothImages={hasBothImages}
+          annotationTarget={annotationTarget}
+          customTags={customReviewTags}
           selectedPinId={selectedPinId}
           onClose={() => setReviewDrawerOpen(false)}
-          onStartAddPin={() => {
+          onChangeAnnotationTarget={setAnnotationTarget}
+          onChangeCustomTags={handleChangeCustomReviewTags}
+          onStartAddPin={(target) => {
+            if (target) setAnnotationTarget(target);
             setAnnotationBarOpen(true);
             setActiveTool('pin');
             setShowAnnotations(true);
-            pushToast('已切换至图钉工具，点击画面任意处添加反馈', 'info');
+            pushToast(
+              hasBothImages
+                ? `已切换至图钉工具（目标：${
+                    (target || annotationTarget) === 'right' ? '图 2 (右)' : '图 1 (左)'
+                  }）`
+                : '已切换至图钉工具，点击画面任意处添加反馈',
+              'info'
+            );
           }}
           onChangeStatus={handleChangeReviewStatus}
           onFocusPin={handleFocusPin}

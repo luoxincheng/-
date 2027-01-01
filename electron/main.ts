@@ -39,6 +39,7 @@ import {
   exportBatchFeedbackPngs,
   exportInteractiveHtmlReport,
   exportSingleFeedbackPng,
+  FullHtmlReportPayload,
   ReviewExportGroupPayload,
 } from './reviewExport';
 import { ApiRuntimeStatus, LocalAiApiServer } from './apiServer';
@@ -1098,23 +1099,17 @@ function registerIpcHandlers() {
     }
   );
 
-  // 导出零依赖单文件交互式 HTML 审片报告
+  // 导出与桌面端 1:1 一致的只读单文件交互式 HTML 审片报告（无顶部菜单栏）
   ipcMain.handle(
     'export:review-html-report',
-    async (
-      _e,
-      payload: {
-        projectName: string;
-        groups: ReviewExportGroupPayload[];
-      }
-    ) => {
+    async (_e, payload: FullHtmlReportPayload) => {
       if (!mainWindow) return { canceled: true };
       const safeProj = (payload.projectName || 'LumenDiff审片报告').replace(
         /[\\/:*?"<>|]/g,
         '_'
       );
       const res = await dialog.showSaveDialog(mainWindow, {
-        title: '导出交互式审片报告 (.html)',
+        title: '导出只读交互式审片报告 (.html)',
         defaultPath: `${safeProj}_审片报告.html`,
         filters: [{ name: '单文件交互式 HTML 审片报告 (*.html)', extensions: ['html'] }],
       });
@@ -1123,11 +1118,7 @@ function registerIpcHandlers() {
         const outPath = res.filePath.toLowerCase().endsWith('.html')
           ? res.filePath
           : `${res.filePath}.html`;
-        const out = await exportInteractiveHtmlReport(
-          outPath,
-          payload.projectName,
-          payload.groups || []
-        );
+        const out = await exportInteractiveHtmlReport(outPath, payload);
         return {
           canceled: false,
           ok: true,

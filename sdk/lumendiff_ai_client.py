@@ -257,6 +257,33 @@ class LumenDiffClient:
             body["savePath"] = str(Path(save_path).resolve())
         return self._request("POST", "/api/v1/capture", body)
 
+    def get_review(self, group_index: Optional[int] = None) -> Dict[str, Any]:
+        q = f"?groupIndex={group_index}" if group_index is not None else ""
+        return self._request("GET", f"/api/v1/review{q}")
+
+    def set_review_status(
+        self, status: str, group_index: Optional[int] = None
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"status": status}
+        if group_index is not None:
+            body["groupIndex"] = group_index
+        return self._request("POST", "/api/v1/review/status", body)
+
+    def add_review_pins(
+        self,
+        pins: List[Dict[str, Any]],
+        group_index: Optional[int] = None,
+        open_drawer: bool = True,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {
+            "action": "batch_add",
+            "pins": pins,
+            "openDrawer": open_drawer,
+        }
+        if group_index is not None:
+            body["groupIndex"] = group_index
+        return self._request("POST", "/api/v1/review/pins", body)
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(

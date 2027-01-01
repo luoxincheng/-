@@ -1,14 +1,19 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
   ClipboardCopy,
   Crosshair,
+  Download,
   FileCode2,
   Image as ImageIcon,
   MessageSquarePlus,
   Pencil,
+  Plus,
+  Sparkles,
+  Tag,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -17,12 +22,13 @@ import {
   ReviewPin,
   ReviewSeverity,
   ReviewStatus,
+  ReviewTarget,
 } from '../types';
 import {
   getGroupReview,
-  PRESET_ART_TAGS,
   SEVERITY_META,
   STATUS_META,
+  TEAM_TAG_TEMPLATES,
 } from '../reviewConstants';
 
 interface ReviewDrawerProps {
@@ -31,15 +37,25 @@ interface ReviewDrawerProps {
   group: CompareGroup | undefined;
   groupIndex: number;
   totalGroups: number;
+  hasBothImages: boolean;
+  annotationTarget: ReviewTarget;
+  customTags: string[];
   selectedPinId: string | null;
   onClose: () => void;
-  onStartAddPin: () => void;
+  onChangeAnnotationTarget: (target: ReviewTarget) => void;
+  onChangeCustomTags: (tags: string[]) => void;
+  onStartAddPin: (target?: ReviewTarget) => void;
   onChangeStatus: (status: ReviewStatus) => void;
   onFocusPin: (pin: ReviewPin) => void;
   onToggleResolvePin: (pinId: string) => void;
   onUpdatePin: (
     pinId: string,
-    patch: Partial<Pick<ReviewPin, 'text' | 'severity' | 'tags' | 'resolved'>>
+    patch: Partial<
+      Pick<
+        ReviewPin,
+        'text' | 'severity' | 'tags' | 'resolved' | 'target' | 'aiGenerated'
+      >
+    >
   ) => void;
   onDeletePin: (pinId: string) => void;
   onCopyChecklist: (scope: 'current' | 'all') => void;
@@ -53,8 +69,13 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
   group,
   groupIndex,
   totalGroups,
+  hasBothImages,
+  annotationTarget,
+  customTags,
   selectedPinId,
   onClose,
+  onChangeAnnotationTarget,
+  onChangeCustomTags,
   onStartAddPin,
   onChangeStatus,
   onFocusPin,
@@ -66,26 +87,46 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
   onExportHtmlReport,
 }) => {
   const [filterMode, setFilterMode] = useState<'all' | 'open' | 'resolved'>('all');
+  const [targetFilter, setTargetFilter] = useState<'all' | ReviewTarget>('all');
   const [editingPinId, setEditingPinId] = useState<string | null>(null);
   const [draftText, setDraftText] = useState('');
   const [draftSeverity, setDraftSeverity] = useState<ReviewSeverity>('major');
   const [draftTags, setDraftTags] = useState<string[]>([]);
+  const [draftTarget, setDraftTarget] = useState<ReviewTarget>('left');
+
+  // 自定义团队标签库管理展开态
+  const [tagManagerOpen, setTagManagerOpen] = useState(false);
+  const [newTagInput, setNewTagInput] = useState('');
+  const importTagFileRef = useRef<HTMLInputElement | null>(null);
 
   const review = getGroupReview(group);
   const pins = review.pins;
 
   const openCount = useMemo(() => pins.filter((p) => !p.resolved).length, [pins]);
   const resolvedCount = pins.length - openCount;
+  const leftPinCount = useMemo(
+    () => pins.filter((p) => (p.target || 'left') === 'left').length,
+    [pins]
+  );
+  const rightPinCount = useMemo(
+    () => pins.filter((p) => p.target === 'right').length,
+    [pins]
+  );
 
   const filteredPins = useMemo(() => {
-    if (filterMode === 'open') return pins.filter((p) => !p.resolved);
-    if (filterMode === 'resolved') return pins.filter((p) => p.resolved);
-    return pins;
-  }, [filterMode, pins]);
+    return pins.filter((p) => {
+      if (filterMode === 'open' && p.resolved) return false;
+      if (filterMode === 'resolved' && !p.resolved) return false;
+      if (hasBothImages && targetFilter !== 'all') {
+        const pt: ReviewTarget = p.target || 'left';
+        if (pt !== targetFilter) return false;
+      }
+      return true;
+    });
+  }, [filterMode, hasBothImages, pins, targetFilter]);
 
   if (!open) return null;
 
-  // 智能避让资产栏位置：资产栏在右侧时，反馈抽屉贴画布左侧；其余情况贴画布右侧
   const drawerSide: 'left' | 'right' = dockPosition === 'right' ? 'left' : 'right';
   const groupTitle = group?.name?.trim() || `第 ${groupIndex + 1} 组`;
 
@@ -94,6 +135,7 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
     setDraftText(pin.text);
     setDraftSeverity(pin.severity);
     setDraftTags([...pin.tags]);
+    setDraftTarget(pin.target || 'left');
   };
 
   const commitEdit = (pinId: string) => {
@@ -101,6 +143,8 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
       text: draftText.trim(),
       severity: draftSeverity,
       tags: draftTags,
+      target: draftTarget,
+      aiGenerated: false,
     });
     setEditingPinId(null);
   };
@@ -109,6 +153,54 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
     setDraftTags((prev) =>
       prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
     );
+  };
+
+  const handleAddCustomTag = () => {
+    const t = newTagInput.trim();
+    if (!t) return;
+    if (!customTags.includes(t)) {
+      onChangeCustomTags([...customTags, t]);
+    }
+    setNewTagInput('');
+  };
+
+  const handleExportTagsJson = () => {
+    const blob = new Blob(
+      [JSON.stringify({ app: 'LumenDiff', reviewTags: customTags }, null, 2)],
+      { type: 'application/json;charset=utf-8' }
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'lumendiff-team-tags.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportTagsFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        const list = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray(parsed?.reviewTags)
+          ? parsed.reviewTags
+          : [];
+        const clean = list
+          .filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0)
+          .map((x: string) => x.trim());
+        if (clean.length > 0) {
+          onChangeCustomTags(Array.from(new Set(clean)));
+        }
+      } catch {
+        // ignore invalid json
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+    e.target.value = '';
   };
 
   return (
@@ -125,15 +217,111 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
             {openCount} 待改 / {pins.length} 总计
           </span>
         </div>
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={onClose}
-          title="收起反馈面板"
-        >
-          <X size={14} />
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <button
+            type="button"
+            className={`icon-btn ${tagManagerOpen ? 'active' : ''}`}
+            onClick={() => setTagManagerOpen((prev) => !prev)}
+            title="自定义团队审核标签库（支持岗位模板与导入导出）"
+          >
+            <Tag size={13} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onClose}
+            title="收起反馈面板"
+          >
+            <X size={14} />
+          </button>
+        </div>
       </div>
+
+      {/* 自定义团队审核标签库管理器（按需展开） */}
+      {tagManagerOpen && (
+        <div className="team-tags-panel">
+          <div className="team-tags-head">
+            <span>团队审核标签库</span>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <button
+                type="button"
+                className="review-card-icon-btn"
+                title="导入团队标签 JSON"
+                onClick={() => importTagFileRef.current?.click()}
+              >
+                <Upload size={12} />
+              </button>
+              <button
+                type="button"
+                className="review-card-icon-btn"
+                title="导出当前标签库 JSON 给团队共享"
+                onClick={handleExportTagsJson}
+              >
+                <Download size={12} />
+              </button>
+              <input
+                ref={importTagFileRef}
+                type="file"
+                accept=".json,application/json"
+                style={{ display: 'none' }}
+                onChange={handleImportTagsFile}
+              />
+            </div>
+          </div>
+
+          <div className="team-template-row">
+            {TEAM_TAG_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                className="team-tpl-btn"
+                onClick={() => onChangeCustomTags([...tpl.tags])}
+              >
+                {tpl.name}
+              </button>
+            ))}
+          </div>
+
+          <div className="team-tags-list">
+            {customTags.map((tag) => (
+              <span key={tag} className="team-tag-editable">
+                <span>{tag}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChangeCustomTags(customTags.filter((t) => t !== tag))
+                  }
+                  title="移除标签"
+                >
+                  <X size={10} />
+                </button>
+              </span>
+            ))}
+          </div>
+
+          <div className="team-tag-add-row">
+            <input
+              value={newTagInput}
+              placeholder="新增自定义标签..."
+              maxLength={16}
+              onChange={(e) => setNewTagInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddCustomTag();
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="review-save-mini-btn"
+              onClick={handleAddCustomTag}
+            >
+              <Plus size={12} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 整组审核结论三选一胶囊 */}
       <div className="review-verdict-section">
@@ -156,6 +344,46 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
             }
           )}
         </div>
+
+        {/* 当画布同时有两张图时，支持单独针对图 1 / 图 2 配置和筛选反馈 */}
+        {hasBothImages && (
+          <div className="review-target-bar">
+            <span className="review-target-label">归属图层</span>
+            <div className="review-target-pills">
+              <button
+                type="button"
+                className={`target-filter-pill ${targetFilter === 'all' ? 'active' : ''}`}
+                onClick={() => setTargetFilter('all')}
+              >
+                全部 ({pins.length})
+              </button>
+              <button
+                type="button"
+                className={`target-filter-pill left ${
+                  targetFilter === 'left' ? 'active' : ''
+                }`}
+                onClick={() => {
+                  setTargetFilter('left');
+                  onChangeAnnotationTarget('left');
+                }}
+              >
+                图1 ({leftPinCount})
+              </button>
+              <button
+                type="button"
+                className={`target-filter-pill right ${
+                  targetFilter === 'right' ? 'active' : ''
+                }`}
+                onClick={() => {
+                  setTargetFilter('right');
+                  onChangeAnnotationTarget('right');
+                }}
+              >
+                图2 ({rightPinCount})
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 过滤 + 快速落图钉栏 */}
@@ -187,11 +415,31 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
         <button
           type="button"
           className="review-add-pin-btn"
-          onClick={onStartAddPin}
-          title="切换至图钉工具并在画布任意位置点击添加反馈"
+          onClick={() =>
+            onStartAddPin(
+              hasBothImages && targetFilter !== 'all'
+                ? targetFilter
+                : annotationTarget
+            )
+          }
+          title={
+            hasBothImages
+              ? `向 ${
+                  (targetFilter !== 'all' ? targetFilter : annotationTarget) === 'right'
+                    ? '图 2 (右)'
+                    : '图 1 (左)'
+                } 落图钉`
+              : '切换至图钉工具并在画布任意位置点击添加反馈'
+          }
         >
           <MessageSquarePlus size={12} />
-          落图钉
+          {hasBothImages
+            ? `标${
+                (targetFilter !== 'all' ? targetFilter : annotationTarget) === 'right'
+                  ? '图2'
+                  : '图1'
+              }`
+            : '落图钉'}
         </button>
       </div>
 
@@ -216,13 +464,14 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
             const sev = SEVERITY_META[pin.severity] || SEVERITY_META.major;
             const isSelected = pin.id === selectedPinId;
             const isEditing = pin.id === editingPinId;
+            const pinTarget: ReviewTarget = pin.target || 'left';
 
             return (
               <div
                 key={pin.id}
                 className={`review-pin-card ${isSelected ? 'selected' : ''} ${
                   pin.resolved ? 'resolved' : ''
-                }`}
+                } ${pin.aiGenerated ? 'ai-draft' : ''}`}
                 onClick={() => {
                   if (!isEditing) onFocusPin(pin);
                 }}
@@ -237,6 +486,11 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
                     >
                       {pin.resolved ? <Check size={11} strokeWidth={3} /> : pin.number}
                     </span>
+                    {hasBothImages && (
+                      <span className={`pin-target-badge ${pinTarget}`}>
+                        {pinTarget === 'right' ? '图2' : '图1'}
+                      </span>
+                    )}
                     <span
                       className="review-sev-badge"
                       style={{
@@ -246,14 +500,32 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
                           : sev.bg,
                       }}
                     >
-                      {pin.resolved ? '已解决' : sev.label}
+                      {pin.resolved ? '已解' : sev.short}
                     </span>
+                    {pin.aiGenerated && (
+                      <span className="pin-ai-badge" title="AI 预审生成的草稿意见">
+                        <Sparkles size={10} />
+                        AI
+                      </span>
+                    )}
                   </div>
 
                   <div
                     className="review-pin-card-actions"
                     onClick={(e) => e.stopPropagation()}
                   >
+                    {pin.aiGenerated && !isEditing && (
+                      <button
+                        type="button"
+                        className="pin-accept-ai-btn"
+                        title="采纳此 AI 预审建议为正式审核意见"
+                        onClick={() =>
+                          onUpdatePin(pin.id, { aiGenerated: false })
+                        }
+                      >
+                        采纳
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={`review-card-icon-btn ${pin.resolved ? 'done' : ''}`}
@@ -288,6 +560,29 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
                     className="review-pin-editor"
                     onClick={(e) => e.stopPropagation()}
                   >
+                    {hasBothImages && (
+                      <div className="review-target-inline">
+                        <span>归属：</span>
+                        <button
+                          type="button"
+                          className={`target-filter-pill left ${
+                            draftTarget === 'left' ? 'active' : ''
+                          }`}
+                          onClick={() => setDraftTarget('left')}
+                        >
+                          图 1 (左)
+                        </button>
+                        <button
+                          type="button"
+                          className={`target-filter-pill right ${
+                            draftTarget === 'right' ? 'active' : ''
+                          }`}
+                          onClick={() => setDraftTarget('right')}
+                        >
+                          图 2 (右)
+                        </button>
+                      </div>
+                    )}
                     <textarea
                       className="review-textarea"
                       rows={3}
@@ -333,7 +628,7 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
                       )}
                     </div>
                     <div className="review-tags-picker">
-                      {PRESET_ART_TAGS.map((tag) => (
+                      {customTags.map((tag) => (
                         <button
                           key={tag}
                           type="button"
@@ -413,7 +708,7 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
             type="button"
             className="review-export-btn"
             onClick={onExportHtmlReport}
-            title="导出零依赖单文件交互式 HTML 审片报告，画师浏览器双击直接拖中线看批注"
+            title="导出与当前界面完全一致的只读单文件交互式 HTML（无顶部菜单栏）"
           >
             <FileCode2 size={13} />
             HTML 报告

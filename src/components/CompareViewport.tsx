@@ -41,10 +41,10 @@ import {
   RedlineStroke,
   ReviewPin,
   ReviewSeverity,
+  ReviewTarget,
 } from '../types';
 import {
   getGroupReview,
-  PRESET_ART_TAGS,
   REDLINE_COLORS,
   SEVERITY_META,
   STATUS_META,
@@ -95,20 +95,26 @@ interface CompareViewportProps {
   currentReview: GroupReviewData;
   annotationBarOpen: boolean;
   activeTool: AnnotationTool;
+  annotationTarget: ReviewTarget;
+  customTags: string[];
   showAnnotations: boolean;
   reviewDrawerOpen: boolean;
   selectedPinId: string | null;
   focusPinSignal: { pin: ReviewPin; nonce: number } | null;
   onToggleAnnotationBar: () => void;
   onChangeActiveTool: (tool: AnnotationTool) => void;
+  onChangeAnnotationTarget: (target: ReviewTarget) => void;
   onToggleShowAnnotations: () => void;
   onToggleReviewDrawer: () => void;
   onSelectPin: (pinId: string | null) => void;
-  onCreatePin: (x: number, y: number) => ReviewPin;
+  onCreatePin: (x: number, y: number, target: ReviewTarget) => ReviewPin;
   onUpdatePin: (
     pinId: string,
     patch: Partial<
-      Pick<ReviewPin, 'text' | 'severity' | 'tags' | 'resolved' | 'x' | 'y'>
+      Pick<
+        ReviewPin,
+        'text' | 'severity' | 'tags' | 'resolved' | 'x' | 'y' | 'target' | 'aiGenerated'
+      >
     >
   ) => void;
   onDeletePin: (pinId: string) => void;
@@ -156,12 +162,15 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
   currentReview,
   annotationBarOpen,
   activeTool,
+  annotationTarget,
+  customTags,
   showAnnotations,
   reviewDrawerOpen,
   selectedPinId,
   focusPinSignal,
   onToggleAnnotationBar,
   onChangeActiveTool,
+  onChangeAnnotationTarget,
   onToggleShowAnnotations,
   onToggleReviewDrawer,
   onSelectPin,
@@ -176,6 +185,8 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const splitLineDomRef = useRef<HTMLDivElement | null>(null);
   const zoomLabelDomRef = useRef<HTMLSpanElement | null>(null);
+  const leftPinsLayerRef = useRef<HTMLDivElement | null>(null);
+  const rightPinsLayerRef = useRef<HTMLDivElement | null>(null);
   const pinDomMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const pinPopoverDomRef = useRef<HTMLDivElement | null>(null);
 
@@ -199,6 +210,8 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
   const [popoverDraftSeverity, setPopoverDraftSeverity] =
     useState<ReviewSeverity>('major');
   const [popoverDraftTags, setPopoverDraftTags] = useState<string[]>([]);
+  const [popoverDraftTarget, setPopoverDraftTarget] =
+    useState<ReviewTarget>('left');
 
   const reviewRef = useRef<GroupReviewData>(currentReview);
   reviewRef.current = currentReview;
@@ -243,7 +256,16 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
   leftBitmapRef.current = leftGpu.bitmap;
   rightBitmapRef.current = rightGpu.bitmap;
 
-  const hasAnyImage = Boolean(leftImage || rightImage);
+  const hasLeftImage = Boolean(leftImage);
+  const hasRightImage = Boolean(rightImage);
+  const hasAnyImage = hasLeftImage || hasRightImage;
+  const hasBothImages = hasLeftImage && hasRightImage;
+  const hasBothImagesRef = useRef<boolean>(hasBothImages);
+  hasBothImagesRef.current = hasBothImages;
+  const hasLeftImageRef = useRef<boolean>(hasLeftImage);
+  hasLeftImageRef.current = hasLeftImage;
+  const hasRightImageRef = useRef<boolean>(hasRightImage);
+  hasRightImageRef.current = hasRightImage;
 
   // 后台轻量预热相邻对比组（activeGroupIndex - 1 与 + 1）的 GPU 代理纹理，实现 0 毫秒瞬切
   useEffect(() => {
@@ -341,7 +363,7 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     };
   };
 
-  // 同步分割线 DOM、缩放标签、编号图钉与图钉气泡坐标（全部直接驱动 GPU translate3d，零 React 重渲染）
+  // 同步分割线 DOM、缩放标签、双图独立裁切遮罩与编号图钉坐标（rAF 直出，零重渲染）
   const syncDomOverlays = () => {
     const v = viewRef.current;
     const splitX = Math.round(((v.splitPct / 100) * v.width) * v.dpr) / v.dpr;
@@ -350,6 +372,24 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     }
     if (zoomLabelDomRef.current) {
       zoomLabelDomRef.current.textContent = `${Math.round(v.scale * 100)}%`;
+    }
+
+    // 双图时严格按中线裁切图 1 / 图 2 图钉层：滑动中线时无反馈侧自然覆盖遮住另一侧图钉，拖回即重新显现
+    if (hasBothImagesRef.current) {
+      const rightInset = Math.max(0, v.width - splitX);
+      if (leftPinsLayerRef.current) {
+        leftPinsLayerRef.current.style.clipPath = `inset(0px ${rightInset}px 0px 0px)`;
+      }
+      if (rightPinsLayerRef.current) {
+        rightPinsLayerRef.current.style.clipPath = `inset(0px 0px 0px ${splitX}px)`;
+      }
+    } else {
+      if (leftPinsLayerRef.current) {
+        leftPinsLayerRef.current.style.clipPath = 'none';
+      }
+      if (rightPinsLayerRef.current) {
+        rightPinsLayerRef.current.style.clipPath = 'none';
+      }
     }
 
     const imgRect = getReferenceImageRect();
@@ -371,8 +411,8 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
       if (activePin) {
         const px = imgRect.x + activePin.x * imgRect.w;
         const py = imgRect.y + activePin.y * imgRect.h;
-        const popW = 286;
-        const popH = 264;
+        const popW = 290;
+        const popH = 290;
         const placeLeft = px + popW + 24 > v.width;
         const left = Math.max(
           14,
@@ -384,7 +424,7 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     }
   };
 
-  // 绘制单条无损红笔矢量笔画（在 GPU Canvas 同帧直出）
+  // 绘制单条无损红笔矢量笔画（支持数位板 PointerEvent.pressure 动态压感笔锋）
   const drawSingleStroke = (
     ctx: CanvasRenderingContext2D,
     st: RedlineStroke,
@@ -407,25 +447,49 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     if (st.tool === 'pen') {
       if (st.points.length === 1) {
         const p0 = st.points[0];
+        const pFactor = typeof p0.p === 'number' ? 0.35 + p0.p * 1.2 : 1;
         ctx.beginPath();
-        ctx.arc(imgRect.x + p0.x * imgRect.w, imgRect.y + p0.y * imgRect.h, lw * 0.5, 0, Math.PI * 2);
+        ctx.arc(
+          imgRect.x + p0.x * imgRect.w,
+          imgRect.y + p0.y * imgRect.h,
+          lw * pFactor * 0.5,
+          0,
+          Math.PI * 2
+        );
         ctx.fill();
       } else {
-        ctx.beginPath();
-        const p0 = st.points[0];
-        ctx.moveTo(imgRect.x + p0.x * imgRect.w, imgRect.y + p0.y * imgRect.h);
-        for (let i = 1; i < st.points.length - 1; i++) {
-          const cur = st.points[i];
-          const nxt = st.points[i + 1];
-          const cx = imgRect.x + cur.x * imgRect.w;
-          const cy = imgRect.y + cur.y * imgRect.h;
-          const mx = imgRect.x + ((cur.x + nxt.x) * 0.5) * imgRect.w;
-          const my = imgRect.y + ((cur.y + nxt.y) * 0.5) * imgRect.h;
-          ctx.quadraticCurveTo(cx, cy, mx, my);
+        const hasPressureVariance = st.points.some(
+          (pt) => typeof pt.p === 'number' && Math.abs(pt.p - 0.5) > 0.04
+        );
+        if (hasPressureVariance) {
+          // 真实数位板动态压感分段插值渲染
+          for (let i = 1; i < st.points.length; i++) {
+            const a = st.points[i - 1];
+            const b = st.points[i];
+            const pAvg = ((a.p ?? 0.5) + (b.p ?? 0.5)) * 0.5;
+            ctx.lineWidth = Math.max(1, lw * (0.35 + pAvg * 1.2));
+            ctx.beginPath();
+            ctx.moveTo(imgRect.x + a.x * imgRect.w, imgRect.y + a.y * imgRect.h);
+            ctx.lineTo(imgRect.x + b.x * imgRect.w, imgRect.y + b.y * imgRect.h);
+            ctx.stroke();
+          }
+        } else {
+          ctx.beginPath();
+          const p0 = st.points[0];
+          ctx.moveTo(imgRect.x + p0.x * imgRect.w, imgRect.y + p0.y * imgRect.h);
+          for (let i = 1; i < st.points.length - 1; i++) {
+            const cur = st.points[i];
+            const nxt = st.points[i + 1];
+            const cx = imgRect.x + cur.x * imgRect.w;
+            const cy = imgRect.y + cur.y * imgRect.h;
+            const mx = imgRect.x + ((cur.x + nxt.x) * 0.5) * imgRect.w;
+            const my = imgRect.y + ((cur.y + nxt.y) * 0.5) * imgRect.h;
+            ctx.quadraticCurveTo(cx, cy, mx, my);
+          }
+          const last = st.points[st.points.length - 1];
+          ctx.lineTo(imgRect.x + last.x * imgRect.w, imgRect.y + last.y * imgRect.h);
+          ctx.stroke();
         }
-        const last = st.points[st.points.length - 1];
-        ctx.lineTo(imgRect.x + last.x * imgRect.w, imgRect.y + last.y * imgRect.h);
-        ctx.stroke();
       }
     } else if (st.tool === 'arrow' && st.points.length >= 2) {
       const a = st.points[0];
@@ -531,8 +595,25 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     // 严格对齐物理像素坐标，确保左右图裁切边界与中线零错位、零闪烁
     const splitPixelX = Math.max(0, Math.min(pixelW - 1, Math.round(((splitPct / 100) * width) * dpr)));
     const splitX = splitPixelX / dpr;
+    const bothLoaded = Boolean(leftBmp && rightBmp);
+    const imgRect = getReferenceImageRect();
 
-    // 1. 绘制右侧 图2（右半裁切区）
+    const drawSideStrokes = (side: ReviewTarget) => {
+      if (!showAnnotationsRef.current || !imgRect) return;
+      for (const st of reviewRef.current.strokes) {
+        const stTarget: ReviewTarget = st.target || 'left';
+        if (bothLoaded && stTarget !== side) continue;
+        drawSingleStroke(ctx, st, imgRect);
+      }
+      if (draftStrokeRef.current) {
+        const dTarget: ReviewTarget = draftStrokeRef.current.target || 'left';
+        if (!bothLoaded || dTarget === side) {
+          drawSingleStroke(ctx, draftStrokeRef.current, imgRect);
+        }
+      }
+    };
+
+    // 1. 绘制右侧 图2 + 仅归属图2 的红笔涂鸦（双图时严格裁剪在 splitX 右侧，滑动中线时与画面同步覆盖显隐）
     if (rightBmp) {
       ctx.save();
       if (leftBmp) {
@@ -541,10 +622,11 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
         ctx.clip();
       }
       drawCenteredImage(rightBmp);
+      drawSideStrokes('right');
       ctx.restore();
     }
 
-    // 2. 绘制左侧 图1（左半裁切区）
+    // 2. 绘制左侧 图1 + 仅归属图1 的红笔涂鸦（双图时严格裁剪在 splitX 左侧）
     if (leftBmp) {
       ctx.save();
       if (rightBmp) {
@@ -553,24 +635,12 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
         ctx.clip();
       }
       drawCenteredImage(leftBmp);
+      drawSideStrokes('left');
       ctx.restore();
     }
 
-    // 3. 叠加无损红笔矢量批注层（与画面同帧绘制，缩放平移零漂移）
-    if (showAnnotationsRef.current) {
-      const imgRect = getReferenceImageRect();
-      if (imgRect) {
-        for (const st of reviewRef.current.strokes) {
-          drawSingleStroke(ctx, st, imgRect);
-        }
-        if (draftStrokeRef.current) {
-          drawSingleStroke(ctx, draftStrokeRef.current, imgRect);
-        }
-      }
-    }
-
-    // 4. 按住鼠标左键期间：直接在物理像素坐标系绘制严格 1 物理像素极细线（稳态不散、零闪烁）
-    if (isDraggingSplitRef.current) {
+    // 3. 按住鼠标左键拖中线期间：直接在物理像素坐标系绘制严格 1 物理像素极细线
+    if (bothLoaded && isDraggingSplitRef.current) {
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = 'rgba(226, 232, 240, 0.5)';
@@ -638,6 +708,14 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     const startScale = v.scale;
     const startPanX = v.panX;
     const startPanY = v.panY;
+    const startSplit = v.splitPct;
+    // 若双图模式下当前中线正好遮住了要聚焦的图钉，顺滑调整中线让目标图钉充分露出
+    const pinTarget: ReviewTarget = pin.target || 'left';
+    let targetSplit = startSplit;
+    if (hasBothImagesRef.current) {
+      if (pinTarget === 'left' && startSplit < 62) targetSplit = 72;
+      if (pinTarget === 'right' && startSplit > 38) targetSplit = 28;
+    }
     const startTime = performance.now();
     const duration = 280;
 
@@ -651,11 +729,17 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
       v.scale = startScale + (targetScale - startScale) * eased;
       v.panX = startPanX + (targetPanX - startPanX) * eased;
       v.panY = startPanY + (targetPanY - startPanY) * eased;
+      if (targetSplit !== startSplit) {
+        v.splitPct = startSplit + (targetSplit - startSplit) * eased;
+      }
       scheduleDraw();
       if (t < 1) {
         focusAnimRef.current = requestAnimationFrame(step);
       } else {
         focusAnimRef.current = null;
+        if (targetSplit !== startSplit) {
+          onSplitPositionChange(targetSplit);
+        }
       }
     };
     focusAnimRef.current = requestAnimationFrame(step);
@@ -759,6 +843,7 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     setPopoverDraftText(pin.text);
     setPopoverDraftSeverity(pin.severity);
     setPopoverDraftTags([...pin.tags]);
+    setPopoverDraftTarget(pin.target || 'left');
   };
 
   const commitPinPopover = () => {
@@ -767,11 +852,13 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
       text: popoverDraftText.trim(),
       severity: popoverDraftSeverity,
       tags: popoverDraftTags,
+      target: popoverDraftTarget,
+      aiGenerated: false,
     });
     setOpenPinPopoverId(null);
   };
 
-  const handleStageMouseDown = (e: React.MouseEvent) => {
+  const handleStagePointerDown = (e: React.PointerEvent) => {
     if (!hasAnyImage) return;
 
     // 如果点在图钉气泡外，先收起气泡
@@ -798,15 +885,22 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
 
     if (e.button !== 0) return;
 
-    // 处于批注模式时响应图钉/红笔绘制
+    // 处于批注模式时响应图钉 / 数位板压感红笔绘制
     if (annotationBarOpen && activeTool !== 'pan') {
       const pt = clientToNormalizedImagePoint(e.clientX, e.clientY);
       if (!pt) return;
 
+      // 确定当前反馈归属图 1 或图 2（单图自动归属存在的图，双图按所选目标）
+      const resolvedTarget: ReviewTarget = hasBothImages
+        ? annotationTarget
+        : hasRightImage && !hasLeftImage
+        ? 'right'
+        : 'left';
+
       if (activeTool === 'pin') {
         e.preventDefault();
         if (!showAnnotations) onToggleShowAnnotations();
-        const created = onCreatePin(pt.x, pt.y);
+        const created = onCreatePin(pt.x, pt.y, resolvedTarget);
         openPinPopover(created);
         return;
       }
@@ -819,39 +913,51 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
       ) {
         e.preventDefault();
         if (!showAnnotations) onToggleShowAnnotations();
+        const initPressure =
+          e.pointerType === 'pen'
+            ? Math.max(0.12, Math.min(1, e.pressure || 0.5))
+            : 0.5;
+        const firstPt = { x: pt.x, y: pt.y, p: initPressure };
         const newStroke: RedlineStroke = {
           id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           tool: activeTool,
+          target: resolvedTarget,
           color: redlineColor,
           width: redlineWidth,
-          points: [pt, pt],
+          points: [firstPt, firstPt],
         };
         draftStrokeRef.current = newStroke;
         scheduleDraw();
 
-        const onDrawMove = (ev: MouseEvent) => {
+        const onDrawMove = (ev: PointerEvent) => {
           const curPt = clientToNormalizedImagePoint(ev.clientX, ev.clientY);
           if (!curPt || !draftStrokeRef.current) return;
+          const curPressure =
+            ev.pointerType === 'pen'
+              ? Math.max(0.12, Math.min(1, ev.pressure || 0.5))
+              : 0.5;
+          const stampedPt = { x: curPt.x, y: curPt.y, p: curPressure };
           if (draftStrokeRef.current.tool === 'pen') {
             const pts = draftStrokeRef.current.points;
             const prev = pts[pts.length - 1];
             const dist = Math.hypot(curPt.x - prev.x, curPt.y - prev.y);
             if (dist >= 0.0018) {
-              pts.push(curPt);
+              pts.push(stampedPt);
               scheduleDraw();
             }
           } else {
             draftStrokeRef.current.points = [
               draftStrokeRef.current.points[0],
-              curPt,
+              stampedPt,
             ];
             scheduleDraw();
           }
         };
 
         const onDrawUp = () => {
-          window.removeEventListener('mousemove', onDrawMove);
-          window.removeEventListener('mouseup', onDrawUp);
+          window.removeEventListener('pointermove', onDrawMove);
+          window.removeEventListener('pointerup', onDrawUp);
+          window.removeEventListener('pointercancel', onDrawUp);
           const finished = draftStrokeRef.current;
           draftStrokeRef.current = null;
           if (finished && finished.points.length >= 2) {
@@ -865,8 +971,9 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
           scheduleDraw();
         };
 
-        window.addEventListener('mousemove', onDrawMove, { passive: true });
-        window.addEventListener('mouseup', onDrawUp);
+        window.addEventListener('pointermove', onDrawMove, { passive: true });
+        window.addEventListener('pointerup', onDrawUp);
+        window.addEventListener('pointercancel', onDrawUp);
         return;
       }
     }
@@ -1047,7 +1154,7 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
         } ${isDraggingSplit ? 'dragging-split' : ''} ${
           annotationBarOpen && activeTool !== 'pan' ? `tool-${activeTool}` : ''
         }`}
-        onMouseDown={handleStageMouseDown}
+        onPointerDown={handleStagePointerDown}
         onWheel={handleWheel}
       >
         {/* 空态引导 */}
@@ -1106,66 +1213,84 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
           <>
             <canvas ref={canvasRef} className="compare-gpu-canvas" />
 
-            {/* 单侧空缺时的柔和提示 */}
-            {!leftImage && (
-              <div className="side-empty-hint left">拖入图片至左侧作为 图1</div>
-            )}
-            {!rightImage && (
-              <div className="side-empty-hint right">拖入图片至右侧作为 图2</div>
-            )}
-
-            {/* GPU transform 驱动的中线分割器：不拖拽时清晰显示，按住左键时交由 Canvas 同帧 1 物理像素极细线接管、三角彻底隐藏 */}
-            <div ref={splitLineDomRef} className="split-line-container">
-              <div
-                className={`split-hit-area ${isDraggingSplit ? 'dragging' : ''}`}
-                onMouseDown={(e) => {
-                  // 仅响应鼠标左键持续按住
-                  if (e.button !== 0) return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  isDraggingSplitRef.current = true;
-                  setIsDraggingSplit(true);
-                  updateSplitByClientX(e.clientX);
-                }}
-                onDoubleClick={(e) => {
-                  e.stopPropagation();
-                  viewRef.current.splitPct = 50;
-                  onSplitPositionChange(50);
-                  scheduleDraw();
-                }}
-                title="按住左键左右拖动比对，双击居中 (50%)"
-              >
-                <div className="split-line-bar" />
-                <div className="split-triangles" aria-hidden="true">
-                  {/* 左侧等腰钝角三角形（与上一版尺寸一致） */}
-                  <svg
-                    className="split-tri left"
-                    width="8"
-                    height="22"
-                    viewBox="0 0 8 22"
-                  >
-                    <polygon points="1,11 7.5,1.5 7.5,20.5" />
-                  </svg>
-                  {/* 右侧等腰钝角三角形（与上一版尺寸一致） */}
-                  <svg
-                    className="split-tri right"
-                    width="8"
-                    height="22"
-                    viewBox="0 0 8 22"
-                  >
-                    <polygon points="7,11 0.5,1.5 0.5,20.5" />
-                  </svg>
+            {/* 仅当画布中同时存在两张图时，才显示可拖动的中线分割器；单图时全画布纯净显示无中线 */}
+            {hasBothImages && (
+              <div ref={splitLineDomRef} className="split-line-container">
+                <div
+                  className={`split-hit-area ${isDraggingSplit ? 'dragging' : ''}`}
+                  onMouseDown={(e) => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    isDraggingSplitRef.current = true;
+                    setIsDraggingSplit(true);
+                    updateSplitByClientX(e.clientX);
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    viewRef.current.splitPct = 50;
+                    onSplitPositionChange(50);
+                    scheduleDraw();
+                  }}
+                  title="按住左键左右拖动比对，双击居中 (50%)"
+                >
+                  <div className="split-line-bar" />
+                  <div className="split-triangles" aria-hidden="true">
+                    <svg
+                      className="split-tri left"
+                      width="8"
+                      height="22"
+                      viewBox="0 0 8 22"
+                    >
+                      <polygon points="1,11 7.5,1.5 7.5,20.5" />
+                    </svg>
+                    <svg
+                      className="split-tri right"
+                      width="8"
+                      height="22"
+                      viewBox="0 0 8 22"
+                    >
+                      <polygon points="7,11 0.5,1.5 0.5,20.5" />
+                    </svg>
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
-            {/* 顶部悬浮极简红笔批注工具条（仅开启批注模式时优雅浮现，非批注态画布 100% 纯净） */}
+            {/* 顶部悬浮极简红笔批注工具条（双图时提供「图1 / 图2」独立标注目标切换） */}
             {annotationBarOpen && (
               <div
                 className="annotation-floating-bar"
+                onPointerDown={(e) => e.stopPropagation()}
                 onMouseDown={(e) => e.stopPropagation()}
                 onWheel={(e) => e.stopPropagation()}
               >
+                {hasBothImages && (
+                  <>
+                    <div className="anno-target-switch" title="选择当前批注与图钉归属哪张图">
+                      <button
+                        type="button"
+                        className={`anno-target-btn left ${
+                          annotationTarget === 'left' ? 'active' : ''
+                        }`}
+                        onClick={() => onChangeAnnotationTarget('left')}
+                      >
+                        图1
+                      </button>
+                      <button
+                        type="button"
+                        className={`anno-target-btn right ${
+                          annotationTarget === 'right' ? 'active' : ''
+                        }`}
+                        onClick={() => onChangeAnnotationTarget('right')}
+                      >
+                        图2
+                      </button>
+                    </div>
+                    <div className="toolbar-divider" />
+                  </>
+                )}
+
                 <div className="anno-tool-group">
                   {(
                     [
@@ -1268,37 +1393,93 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
               </div>
             )}
 
-            {/* 画布编号图钉层（由 rAF translate3d 零重渲染精准定位） */}
+            {/* 画布编号图钉层：按图 1 / 图 2 分层并同步中线 clip-path 遮罩 */}
             {showAnnotations && currentReview.pins.length > 0 && (
-              <div className="canvas-pins-layer">
-                {currentReview.pins.map((pin) => {
-                  const sev = SEVERITY_META[pin.severity] || SEVERITY_META.major;
-                  const isSel = pin.id === selectedPinId || pin.id === openPinPopoverId;
-                  const isPulse = pin.id === pulsePinId;
-                  const bg = pin.resolved ? 'var(--accent-green)' : sev.color;
-                  return (
-                    <div
-                      key={pin.id}
-                      ref={(el) => {
-                        if (el) pinDomMapRef.current.set(pin.id, el);
-                        else pinDomMapRef.current.delete(pin.id);
-                      }}
-                      className={`canvas-pin-marker ${isSel ? 'selected' : ''} ${
-                        pin.resolved ? 'resolved' : ''
-                      } ${isPulse ? 'pulse' : ''}`}
-                      style={{ background: bg }}
-                      onMouseDown={(e) => handlePinMouseDown(e, pin)}
-                      title={`#${pin.number} [${sev.label}] ${pin.text || '点击编辑意见 · 拖拽微调位置'}`}
-                    >
-                      {pin.resolved ? (
-                        <Check size={12} strokeWidth={3} />
-                      ) : (
-                        <span>{pin.number}</span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+              <>
+                <div
+                  ref={leftPinsLayerRef}
+                  className="canvas-pins-layer side-left"
+                >
+                  {currentReview.pins
+                    .filter((pin) => !hasBothImages || (pin.target || 'left') === 'left')
+                    .map((pin) => {
+                      const sev = SEVERITY_META[pin.severity] || SEVERITY_META.major;
+                      const isSel =
+                        pin.id === selectedPinId || pin.id === openPinPopoverId;
+                      const isPulse = pin.id === pulsePinId;
+                      const bg = pin.resolved ? 'var(--accent-green)' : sev.color;
+                      return (
+                        <div
+                          key={pin.id}
+                          ref={(el) => {
+                            if (el) pinDomMapRef.current.set(pin.id, el);
+                            else pinDomMapRef.current.delete(pin.id);
+                          }}
+                          className={`canvas-pin-marker ${isSel ? 'selected' : ''} ${
+                            pin.resolved ? 'resolved' : ''
+                          } ${isPulse ? 'pulse' : ''} ${
+                            pin.aiGenerated ? 'ai-draft' : ''
+                          }`}
+                          style={{ background: bg }}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onMouseDown={(e) => handlePinMouseDown(e, pin)}
+                          title={`#${pin.number} [图1 · ${sev.label}] ${
+                            pin.text || '点击编辑意见 · 拖拽微调位置'
+                          }`}
+                        >
+                          {pin.resolved ? (
+                            <Check size={12} strokeWidth={3} />
+                          ) : (
+                            <span>{pin.number}</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+
+                {hasBothImages && (
+                  <div
+                    ref={rightPinsLayerRef}
+                    className="canvas-pins-layer side-right"
+                  >
+                    {currentReview.pins
+                      .filter((pin) => pin.target === 'right')
+                      .map((pin) => {
+                        const sev = SEVERITY_META[pin.severity] || SEVERITY_META.major;
+                        const isSel =
+                          pin.id === selectedPinId || pin.id === openPinPopoverId;
+                        const isPulse = pin.id === pulsePinId;
+                        const bg = pin.resolved ? 'var(--accent-green)' : sev.color;
+                        return (
+                          <div
+                            key={pin.id}
+                            ref={(el) => {
+                              if (el) pinDomMapRef.current.set(pin.id, el);
+                              else pinDomMapRef.current.delete(pin.id);
+                            }}
+                            className={`canvas-pin-marker ${isSel ? 'selected' : ''} ${
+                              pin.resolved ? 'resolved' : ''
+                            } ${isPulse ? 'pulse' : ''} ${
+                              pin.aiGenerated ? 'ai-draft' : ''
+                            }`}
+                            style={{ background: bg }}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onMouseDown={(e) => handlePinMouseDown(e, pin)}
+                            title={`#${pin.number} [图2 · ${sev.label}] ${
+                              pin.text || '点击编辑意见 · 拖拽微调位置'
+                            }`}
+                          >
+                            {pin.resolved ? (
+                              <Check size={12} strokeWidth={3} />
+                            ) : (
+                              <span>{pin.number}</span>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+              </>
             )}
 
             {/* 贴靠选中图钉的极简玻璃态意见编辑气泡 */}
@@ -1313,12 +1494,18 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
                   <div
                     ref={pinPopoverDomRef}
                     className="pin-floating-popover"
+                    onPointerDown={(e) => e.stopPropagation()}
                     onMouseDown={(e) => e.stopPropagation()}
                     onWheel={(e) => e.stopPropagation()}
                   >
                     <div className="pin-popover-head">
                       <span className="pin-popover-title">
                         意见 #{activePin.number}
+                        {hasBothImages && (
+                          <span className={`pin-target-badge ${popoverDraftTarget}`} style={{ marginLeft: 6 }}>
+                            {popoverDraftTarget === 'right' ? '图2' : '图1'}
+                          </span>
+                        )}
                       </span>
                       <div style={{ display: 'flex', gap: 4 }}>
                         <button
@@ -1342,6 +1529,30 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
                         </button>
                       </div>
                     </div>
+
+                    {hasBothImages && (
+                      <div className="review-target-inline">
+                        <span>归属：</span>
+                        <button
+                          type="button"
+                          className={`target-filter-pill left ${
+                            popoverDraftTarget === 'left' ? 'active' : ''
+                          }`}
+                          onClick={() => setPopoverDraftTarget('left')}
+                        >
+                          图 1 (左)
+                        </button>
+                        <button
+                          type="button"
+                          className={`target-filter-pill right ${
+                            popoverDraftTarget === 'right' ? 'active' : ''
+                          }`}
+                          onClick={() => setPopoverDraftTarget('right')}
+                        >
+                          图 2 (右)
+                        </button>
+                      </div>
+                    )}
 
                     <textarea
                       className="review-textarea"
@@ -1389,7 +1600,7 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
                     </div>
 
                     <div className="review-tags-picker">
-                      {PRESET_ART_TAGS.map((tag) => {
+                      {customTags.map((tag) => {
                         const active = popoverDraftTags.includes(tag);
                         return (
                           <button
@@ -1883,46 +2094,67 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
           <ChevronRight size={20} strokeWidth={2} />
         </button>
 
-        {/* 拖入图片时的左/右投放热区提示层 */}
-        {showDropOverlay && (
-          <div className="drop-zones-overlay">
-            <div
-              className={`drop-zone-half left ${
-                hoveredDropSide === 'left' ? 'hovered' : ''
-              }`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'copy';
-                if (hoveredDropSide !== 'left') setHoveredDropSide('left');
-              }}
-              onDragLeave={() => {
-                if (hoveredDropSide === 'left') setHoveredDropSide(null);
-              }}
-              onDrop={(e) => handleDropOnSide('left', e)}
-            >
-              <div className="drop-zone-badge">释放到 左侧 · 图 1</div>
-              <div className="drop-zone-desc">更新或替换图 1 进行比对</div>
+        {/* 拖入图片时的投放热区：空画布拖第一张图时铺满全画布不区分左右；已有图时再呈现左/右对比热区 */}
+        {showDropOverlay &&
+          (!hasAnyImage ? (
+            <div className="drop-zones-overlay single">
+              <div
+                className={`drop-zone-half full ${
+                  hoveredDropSide === 'left' ? 'hovered' : ''
+                }`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'copy';
+                  if (hoveredDropSide !== 'left') setHoveredDropSide('left');
+                }}
+                onDragLeave={() => {
+                  if (hoveredDropSide === 'left') setHoveredDropSide(null);
+                }}
+                onDrop={(e) => handleDropOnSide('left', e)}
+              >
+                <div className="drop-zone-badge full">释放图片到画布</div>
+                <div className="drop-zone-desc">铺满全画布显示，后续再拖入第二张图开启分屏对比</div>
+              </div>
             </div>
+          ) : (
+            <div className="drop-zones-overlay">
+              <div
+                className={`drop-zone-half left ${
+                  hoveredDropSide === 'left' ? 'hovered' : ''
+                }`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'copy';
+                  if (hoveredDropSide !== 'left') setHoveredDropSide('left');
+                }}
+                onDragLeave={() => {
+                  if (hoveredDropSide === 'left') setHoveredDropSide(null);
+                }}
+                onDrop={(e) => handleDropOnSide('left', e)}
+              >
+                <div className="drop-zone-badge">释放到 左侧 · 图 1</div>
+                <div className="drop-zone-desc">更新或替换图 1 进行比对</div>
+              </div>
 
-            <div
-              className={`drop-zone-half right ${
-                hoveredDropSide === 'right' ? 'hovered' : ''
-              }`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'copy';
-                if (hoveredDropSide !== 'right') setHoveredDropSide('right');
-              }}
-              onDragLeave={() => {
-                if (hoveredDropSide === 'right') setHoveredDropSide(null);
-              }}
-              onDrop={(e) => handleDropOnSide('right', e)}
-            >
-              <div className="drop-zone-badge">释放到 右侧 · 图 2</div>
-              <div className="drop-zone-desc">更新或替换图 2 进行比对</div>
+              <div
+                className={`drop-zone-half right ${
+                  hoveredDropSide === 'right' ? 'hovered' : ''
+                }`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'copy';
+                  if (hoveredDropSide !== 'right') setHoveredDropSide('right');
+                }}
+                onDragLeave={() => {
+                  if (hoveredDropSide === 'right') setHoveredDropSide(null);
+                }}
+                onDrop={(e) => handleDropOnSide('right', e)}
+              >
+                <div className="drop-zone-badge">释放到 右侧 · 图 2</div>
+                <div className="drop-zone-desc">更新或替换图 2 进行比对</div>
+              </div>
             </div>
-          </div>
-        )}
+          ))}
       </div>
     </div>
   );
