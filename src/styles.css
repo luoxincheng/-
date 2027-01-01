@@ -484,6 +484,16 @@ select {
 }
 
 /* ============ 比对主视口 ============ */
+.viewport-shell {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
 .viewport-container {
   position: relative;
   flex: 1;
@@ -747,10 +757,27 @@ select {
   font-family: var(--font-mono);
 }
 
-/* 底部浮空控制胶囊 */
+/* 底部紧贴下边框的画布操作抽屉（支持点击箭头弹出/收起，非贴边两角圆角） */
+.bottom-dock-drawer-wrap {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: calc(100% - 28px);
+  pointer-events: none;
+}
+
+.bottom-dock-drawer-wrap > * {
+  pointer-events: auto;
+}
+
 .viewport-toolbar {
   position: absolute;
-  bottom: 16px;
+  bottom: 0;
   left: 50%;
   transform: translateX(-50%);
   z-index: 25;
@@ -761,12 +788,44 @@ select {
   width: max-content;
   max-width: calc(100% - 28px);
   gap: 3px;
-  padding: 5px 8px;
-  border-radius: 99px;
+  padding: 5px 10px 6px;
+  border-radius: 14px 14px 0 0;
   background: var(--bg-glass-strong);
-  backdrop-filter: blur(14px);
+  backdrop-filter: blur(16px);
   border: 1px solid var(--border-default);
+  border-bottom: none;
   box-shadow: var(--shadow-md);
+}
+
+.viewport-toolbar.docked-bottom {
+  position: static;
+  transform: none;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  animation: bottomDockIn 0.18s var(--ease-smooth);
+}
+
+.viewport-toolbar.docked-bottom::-webkit-scrollbar {
+  display: none;
+}
+
+.viewport-toolbar.empty-group-bar {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+@keyframes bottomDockIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .toolbar-btn {
@@ -775,7 +834,7 @@ select {
   border: none;
   background: transparent;
   color: var(--text-secondary);
-  border-radius: 99px;
+  border-radius: 8px;
   font-size: 12px;
   display: inline-flex;
   align-items: center;
@@ -789,6 +848,57 @@ select {
 .toolbar-btn:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+.toolbar-btn.danger-hover:hover {
+  background: rgba(239, 68, 68, 0.14);
+  color: var(--accent-danger);
+}
+
+/* 上下贴边菜单统一风格的三角弹出/收起把手 */
+.edge-toggle-tab {
+  width: 52px;
+  height: 16px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-glass-strong);
+  backdrop-filter: blur(16px);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, width 0.15s ease;
+}
+
+.edge-toggle-tab svg {
+  fill: currentColor;
+  opacity: 0.85;
+  display: block;
+}
+
+.edge-toggle-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--accent-primary);
+  width: 60px;
+}
+
+.edge-toggle-tab:hover svg {
+  opacity: 1;
+}
+
+.edge-toggle-tab.top {
+  border-top: none;
+  border-radius: 0 0 9px 9px;
+  margin-top: -1px;
+}
+
+.edge-toggle-tab.bottom {
+  border-bottom: none;
+  border-radius: 9px 9px 0 0;
+  margin-bottom: -1px;
 }
 
 .group-counter-btn {
@@ -818,7 +928,7 @@ select {
 /* 12 组对比缩略图快速导航浮层 */
 .group-manager-popover {
   position: absolute;
-  bottom: 62px;
+  bottom: 64px;
   left: 50%;
   transform: translateX(-50%);
   width: min(440px, calc(100% - 36px));
@@ -2776,7 +2886,7 @@ select {
 /* ============ Toast 极简微提示（居中轻浮于顶栏下方，永不遮挡抽屉与资产栏） ============ */
 .toast-stack {
   position: fixed;
-  top: 52px;
+  top: 104px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 250;
@@ -3123,56 +3233,85 @@ select {
   line-height: 1;
 }
 
-/* 顶部悬浮极简批注微条 */
-.annotation-floating-bar {
+/* 顶部紧贴菜单栏的批注与反馈抽屉（非贴边下两角圆角矩形，支持上下箭头展开/收起） */
+.top-dock-drawer-wrap {
   position: absolute;
-  top: 14px;
+  top: 0;
   left: 50%;
   transform: translateX(-50%);
   z-index: 32;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 99px;
+  max-width: calc(100% - 28px);
+  pointer-events: none;
+}
+
+.top-dock-drawer-wrap > * {
+  pointer-events: auto;
+}
+
+.annotation-dock-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  gap: 4px;
+  padding: 4px 8px 5px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: 0 0 14px 14px;
   background: var(--bg-glass-strong);
   backdrop-filter: blur(16px);
   border: 1px solid var(--border-default);
+  border-top: none;
   box-shadow: var(--shadow-md);
-  animation: annoBarIn 0.18s var(--ease-smooth);
+  animation: topDockIn 0.18s var(--ease-smooth);
 }
 
-@keyframes annoBarIn {
+.annotation-dock-bar .toolbar-divider {
+  margin: 0 1px;
+  flex-shrink: 0;
+}
+
+.annotation-dock-bar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes topDockIn {
   from {
     opacity: 0;
-    transform: translateX(-50%) translateY(-8px) scale(0.97);
+    transform: translateY(-10px);
   }
   to {
     opacity: 1;
-    transform: translateX(-50%) translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
 .anno-tool-group {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
+  flex-shrink: 0;
 }
 
 .anno-tool-btn {
   height: 26px;
-  padding: 0 8px;
+  padding: 0 6px;
   border: none;
-  border-radius: 99px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-secondary);
   font-size: 11.5px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.13s ease, color 0.13s ease;
 }
 
@@ -3189,16 +3328,18 @@ select {
 .anno-color-group {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   padding: 0 2px;
+  flex-shrink: 0;
 }
 
 .anno-color-dot {
-  width: 15px;
-  height: 15px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   border: 2px solid rgba(15, 23, 42, 0.35);
   cursor: pointer;
+  flex-shrink: 0;
   transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
@@ -3214,13 +3355,14 @@ select {
 .anno-width-group {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
+  flex-shrink: 0;
 }
 
 .anno-width-btn,
 .anno-icon-btn {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border: none;
   border-radius: 50%;
   background: transparent;
@@ -3228,6 +3370,7 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   cursor: pointer;
   transition: background 0.13s ease, color 0.13s ease;
 }
@@ -3350,41 +3493,109 @@ select {
   color: var(--text-primary);
 }
 
-/* 美术审核反馈悬浮抽屉（智能避让资产栏，视觉极简高雅） */
+/* 美术审核反馈侧边栏（紧贴左右边框的弹性侧边栏，不遮挡画布/上下菜单，非贴边两角圆角矩形 + 侧边三角收起把手） */
 .review-drawer {
-  position: absolute;
-  top: 12px;
-  bottom: 12px;
-  width: 312px;
+  position: relative;
+  flex-shrink: 0;
+  width: 304px;
+  height: 100%;
   z-index: 34;
-  border-radius: var(--radius-lg);
-  background: var(--bg-glass-strong);
-  backdrop-filter: blur(18px);
+  background: var(--bg-surface);
   border: 1px solid var(--border-default);
-  box-shadow: var(--shadow-lg);
+  border-top: none;
+  border-bottom: none;
+  box-shadow: var(--shadow-md);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
-  animation: drawerFade 0.2s var(--ease-smooth);
+  overflow: visible;
 }
 
 .review-drawer.side-left {
-  left: 12px;
+  order: -1;
+  border-left: none;
+  border-radius: 0 14px 14px 0;
+  animation: reviewSlideLeft 0.2s var(--ease-smooth);
 }
 
 .review-drawer.side-right {
-  right: 12px;
+  order: 1;
+  border-right: none;
+  border-radius: 14px 0 0 14px;
+  animation: reviewSlideRight 0.2s var(--ease-smooth);
 }
 
-@keyframes drawerFade {
+.review-drawer-inner {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+@keyframes reviewSlideLeft {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.985);
+    transform: translateX(-16px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateX(0);
   }
+}
+
+@keyframes reviewSlideRight {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* 反馈栏面向画布侧边线中心三角收起把手（与资产栏风格统一） */
+.review-edge-collapse-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 16px;
+  height: 46px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 36;
+  padding: 0;
+  box-shadow: var(--shadow-sm);
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.review-edge-collapse-btn svg {
+  fill: currentColor;
+  display: block;
+}
+
+.review-edge-collapse-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--accent-primary);
+}
+
+.review-edge-collapse-btn.side-left {
+  right: -16px;
+  border-left: none;
+  border-radius: 0 8px 8px 0;
+}
+
+.review-edge-collapse-btn.side-right {
+  left: -16px;
+  border-right: none;
+  border-radius: 8px 0 0 8px;
 }
 
 .review-drawer-head {
@@ -3849,6 +4060,8 @@ select {
 .anno-target-switch {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   gap: 2px;
   padding: 2px;
   border-radius: 99px;
@@ -3858,13 +4071,20 @@ select {
 
 .anno-target-btn {
   height: 22px;
-  padding: 0 9px;
+  min-width: 34px;
+  padding: 0 8px;
   border: none;
   border-radius: 99px;
   background: transparent;
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: all 0.14s ease;
 }

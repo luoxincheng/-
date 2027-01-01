@@ -7,7 +7,6 @@ import {
   Download,
   FileCode2,
   Image as ImageIcon,
-  MessageSquarePlus,
   Pencil,
   Plus,
   Sparkles,
@@ -44,7 +43,6 @@ interface ReviewDrawerProps {
   onClose: () => void;
   onChangeAnnotationTarget: (target: ReviewTarget) => void;
   onChangeCustomTags: (tags: string[]) => void;
-  onStartAddPin: (target?: ReviewTarget) => void;
   onChangeStatus: (status: ReviewStatus) => void;
   onFocusPin: (pin: ReviewPin) => void;
   onToggleResolvePin: (pinId: string) => void;
@@ -76,7 +74,6 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
   onClose,
   onChangeAnnotationTarget,
   onChangeCustomTags,
-  onStartAddPin,
   onChangeStatus,
   onFocusPin,
   onToggleResolvePin,
@@ -206,9 +203,28 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
   return (
     <aside
       className={`review-drawer side-${drawerSide}`}
+      onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
     >
+      {/* 与资产栏风格统一的面向画布一侧收起三角把手 */}
+      <button
+        type="button"
+        className={`review-edge-collapse-btn side-${drawerSide}`}
+        onClick={onClose}
+        title="收起侧边美术反馈栏"
+        aria-label="收起侧边美术反馈栏"
+      >
+        <svg width="8" height="10" viewBox="0 0 8 10">
+          {drawerSide === 'left' ? (
+            <polygon points="1.5,5 6.5,1.5 6.5,8.5" />
+          ) : (
+            <polygon points="6.5,5 1.5,1.5 1.5,8.5" />
+          )}
+        </svg>
+      </button>
+
+      <div className="review-drawer-inner">
       {/* 头部 */}
       <div className="review-drawer-head">
         <div className="review-drawer-title-row">
@@ -386,7 +402,7 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
         )}
       </div>
 
-      {/* 过滤 + 快速落图钉栏 */}
+      {/* 过滤栏（落图钉功能已统一收纳至上方批注工具栏） */}
       <div className="review-filter-bar">
         <div className="review-filter-tabs">
           <button
@@ -411,36 +427,6 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
             已解 ({resolvedCount})
           </button>
         </div>
-
-        <button
-          type="button"
-          className="review-add-pin-btn"
-          onClick={() =>
-            onStartAddPin(
-              hasBothImages && targetFilter !== 'all'
-                ? targetFilter
-                : annotationTarget
-            )
-          }
-          title={
-            hasBothImages
-              ? `向 ${
-                  (targetFilter !== 'all' ? targetFilter : annotationTarget) === 'right'
-                    ? '图 2 (右)'
-                    : '图 1 (左)'
-                } 落图钉`
-              : '切换至图钉工具并在画布任意位置点击添加反馈'
-          }
-        >
-          <MessageSquarePlus size={12} />
-          {hasBothImages
-            ? `标${
-                (targetFilter !== 'all' ? targetFilter : annotationTarget) === 'right'
-                  ? '图2'
-                  : '图1'
-              }`
-            : '落图钉'}
-        </button>
       </div>
 
       {/* 反馈图钉清单 */}
@@ -450,7 +436,7 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
             <Crosshair size={22} strokeWidth={1.6} />
             <div>
               {pins.length === 0
-                ? '点击上方“落图钉”或开启画布“批注”，在任意细节处标记修改意见'
+                ? '展开画布顶部批注栏，使用“落图钉”或“红笔”在任意细节处标记修改意见'
                 : '当前筛选条件下没有反馈项'}
             </div>
             {review.strokes.length > 0 && (
@@ -725,6 +711,7 @@ export const ReviewDrawer: React.FC<ReviewDrawerProps> = ({
             </button>
           )}
         </div>
+      </div>
       </div>
     </aside>
   );

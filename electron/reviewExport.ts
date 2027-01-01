@@ -656,7 +656,8 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:var(--font-sans);ba
 .workspace{position:relative;width:100%;height:100%;display:flex;overflow:hidden}
 .workspace.dock-right{flex-direction:row}.workspace.dock-left{flex-direction:row-reverse}.workspace.dock-bottom{flex-direction:column}.workspace.dock-top{flex-direction:column-reverse}
 
-/* 主视口 */
+/* 主视口与侧边反馈栏并行容器（确保反馈栏永不遮挡画布与上下贴边栏） */
+.viewport-shell{position:relative;flex:1;min-width:0;min-height:0;display:flex;overflow:hidden;background:var(--bg-canvas)}
 .viewport{position:relative;flex:1;min-width:0;min-height:0;background:var(--bg-canvas);overflow:hidden}
 .viewport.checkerboard{background-image:linear-gradient(45deg,var(--checker-a) 25%,transparent 25%),linear-gradient(-45deg,var(--checker-a) 25%,transparent 25%),linear-gradient(45deg,transparent 75%,var(--checker-a) 75%),linear-gradient(-45deg,transparent 75%,var(--checker-a) 75%);background-size:20px 20px;background-position:0 0,0 10px,10px -10px,-10px 0;background-color:var(--checker-b)}
 .viewport.panning{cursor:grabbing}
@@ -682,9 +683,21 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:var(--font-sans);ba
 .pin-pop-head{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:700}
 .pin-pop-text{font-size:12px;line-height:1.55;color:var(--text-primary);white-space:pre-wrap;word-break:break-word}
 
-/* 底部控制胶囊（与桌面端一致，只读查看） */
-.toolbar{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);z-index:25;display:flex;align-items:center;white-space:nowrap;gap:3px;padding:5px 8px;border-radius:99px;background:var(--bg-glass-strong);backdrop-filter:blur(14px);border:1px solid var(--border-default);box-shadow:var(--shadow-md)}
-.tb-btn{height:28px;padding:0 8px;border:none;background:transparent;color:var(--text-secondary);border-radius:99px;font-size:12px;display:inline-flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap;transition:background .13s,color .13s}
+/* 上下贴边可收起抽屉（与桌面端 v1.4.0 风格 1:1 统一，非贴边圆角矩形） */
+.top-dock-wrap{position:absolute;top:0;left:50%;transform:translateX(-50%);z-index:32;display:flex;flex-direction:column;align-items:center;pointer-events:none}
+.top-dock-wrap>*{pointer-events:auto}
+.top-dock-bar{display:flex;align-items:center;white-space:nowrap;gap:4px;padding:5px 10px 6px;border-radius:0 0 14px 14px;background:var(--bg-glass-strong);backdrop-filter:blur(16px);border:1px solid var(--border-default);border-top:none;box-shadow:var(--shadow-md)}
+.top-dock-bar.hidden{display:none}
+.bottom-dock-wrap{position:absolute;bottom:0;left:50%;transform:translateX(-50%);z-index:26;display:flex;flex-direction:column;align-items:center;pointer-events:none}
+.bottom-dock-wrap>*{pointer-events:auto}
+.toolbar{display:flex;align-items:center;white-space:nowrap;gap:3px;padding:5px 10px 6px;border-radius:14px 14px 0 0;background:var(--bg-glass-strong);backdrop-filter:blur(16px);border:1px solid var(--border-default);border-bottom:none;box-shadow:var(--shadow-md)}
+.toolbar.hidden{display:none}
+.dock-tab-handle{width:52px;height:16px;border:1px solid var(--border-strong);background:var(--bg-glass-strong);backdrop-filter:blur(14px);color:var(--text-primary);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:var(--shadow-sm);transition:background .15s,color .15s,border-color .15s,width .15s}
+.dock-tab-handle svg{fill:currentColor;opacity:.85;display:block}
+.dock-tab-handle:hover{background:var(--bg-hover);color:var(--text-primary);border-color:var(--accent-primary);width:60px}
+.dock-tab-handle.top{border-top:none;border-radius:0 0 9px 9px;margin-top:-1px}
+.dock-tab-handle.bottom{border-bottom:none;border-radius:9px 9px 0 0;margin-bottom:-1px}
+.tb-btn{height:28px;padding:0 8px;border:none;background:transparent;color:var(--text-secondary);border-radius:8px;font-size:12px;display:inline-flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap;transition:background .13s,color .13s}
 .tb-btn:hover{background:var(--bg-hover);color:var(--text-primary)}
 .tb-btn.active{background:var(--accent-primary-soft);color:var(--accent-primary)}
 .tb-div{width:1px;height:16px;background:var(--border-default);margin:0 3px}
@@ -699,7 +712,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:var(--font-sans);ba
 .nav-arrow:disabled{opacity:.28;cursor:not-allowed}
 
 /* 对比组只读导航浮层 */
-.group-pop{position:absolute;bottom:62px;left:50%;transform:translateX(-50%);width:320px;max-height:360px;z-index:38;border-radius:12px;background:var(--bg-glass-strong);backdrop-filter:blur(18px);border:1px solid var(--border-default);box-shadow:var(--shadow-lg);display:none;flex-direction:column;overflow:hidden}
+.group-pop{position:absolute;bottom:64px;left:50%;transform:translateX(-50%);width:320px;max-height:360px;z-index:38;border-radius:12px;background:var(--bg-glass-strong);backdrop-filter:blur(18px);border:1px solid var(--border-default);box-shadow:var(--shadow-lg);display:none;flex-direction:column;overflow:hidden}
 .group-pop.show{display:flex}
 .group-pop-head{padding:10px 12px;border-bottom:1px solid var(--border-subtle);font-size:12px;font-weight:600;display:flex;justify-content:space-between;color:var(--text-primary)}
 .group-pop-list{overflow-y:auto;padding:6px;display:flex;flex-direction:column;gap:4px}
@@ -707,9 +720,16 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:var(--font-sans);ba
 .group-row:hover{background:var(--bg-hover)}.group-row.active{background:var(--accent-primary-soft);border-color:rgba(99,102,241,.45)}
 .g-thumbs{display:flex;gap:3px}.g-thumbs img{width:28px;height:20px;object-fit:cover;border-radius:4px;background:var(--bg-canvas)}
 
-/* 反馈只读抽屉（智能避让资产栏） */
-.review-drawer{position:absolute;top:12px;bottom:12px;width:312px;z-index:34;border-radius:14px;background:var(--bg-glass-strong);backdrop-filter:blur(18px);border:1px solid var(--border-default);box-shadow:var(--shadow-lg);display:none;flex-direction:column;overflow:hidden}
-.review-drawer.show{display:flex}.review-drawer.side-left{left:12px}.review-drawer.side-right{right:12px}
+/* 反馈只读侧边栏（紧贴左右边框的弹性侧边栏，不遮挡画布/上下菜单，非贴边圆角矩形 + 侧边收起把手） */
+.review-drawer{position:relative;flex-shrink:0;width:304px;height:100%;z-index:34;background:var(--bg-surface);border:1px solid var(--border-default);border-top:none;border-bottom:none;box-shadow:var(--shadow-md);display:none;flex-direction:column;overflow:visible}
+.review-drawer.show{display:flex}
+.review-drawer.side-left{order:-1;border-left:none;border-radius:0 14px 14px 0}
+.review-drawer.side-right{order:1;border-right:none;border-radius:14px 0 0 14px}
+.rd-inner{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;border-radius:inherit}
+.rd-edge-btn{position:absolute;top:50%;transform:translateY(-50%);width:16px;height:46px;border:1px solid var(--border-default);background:var(--bg-elevated);color:var(--text-secondary);display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:36;box-shadow:var(--shadow-sm)}
+.rd-edge-btn:hover{background:var(--bg-hover);color:var(--text-primary);border-color:var(--accent-primary)}
+.rd-edge-btn.side-left{right:-16px;border-left:none;border-radius:0 8px 8px 0}
+.rd-edge-btn.side-right{left:-16px;border-right:none;border-radius:8px 0 0 8px}
 .rd-head{padding:10px 12px;border-bottom:1px solid var(--border-subtle);background:var(--bg-elevated);display:flex;align-items:center;justify-content:space-between}
 .rd-title{font-size:12.5px;font-weight:600}.rd-stat{font-size:10.5px;color:var(--text-muted);margin-top:2px}
 .rd-status-bar{padding:10px 12px;border-bottom:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:8px}
@@ -792,6 +812,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:var(--font-sans);ba
 </head>
 <body>
 <div id="workspace" class="workspace">
+  <div class="viewport-shell">
   <div id="viewport" class="viewport">
     <canvas id="gpuCanvas"></canvas>
     <div id="splitLine" class="split-line">
@@ -819,41 +840,55 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:var(--font-sans);ba
       <div id="groupPopList" class="group-pop-list"></div>
     </div>
 
-    <div class="toolbar">
-      <button class="tb-btn" id="btnZoomOut" title="缩小">－</button>
-      <span id="zoomLbl" class="zoom-lbl">100%</span>
-      <button class="tb-btn" id="btnZoomIn" title="放大">＋</button>
-      <button class="tb-btn" id="btnFit">适应</button>
-      <div class="tb-div"></div>
-      <button class="tb-btn" id="btnSwap" title="临时对调左右图查看">对调</button>
-      <button class="tb-btn" id="btnReset">归中</button>
-      <button class="tb-btn" id="btnChecker">透明格</button>
-      <button class="tb-btn" id="btnTheme" title="切换深/浅主题">主题</button>
-      <div class="tb-div"></div>
-      <button class="tb-btn" id="btnToggleAnno" title="显隐红笔与图钉 (H)">批注</button>
-      <button class="tb-btn" id="btnReview">
-        <span id="tbStatusDot" class="mini-dot"></span>
-        <span>反馈</span>
-        <span id="tbPinCnt" class="cnt-pill" style="display:none">0</span>
-      </button>
-      <div class="tb-div"></div>
-      <button class="tb-btn" id="btnGroupPop"><span id="grpCounter">1 / 1</span> ▴</button>
+    <div class="top-dock-wrap">
+      <div id="topDockBar" class="top-dock-bar">
+        <button class="tb-btn" id="btnToggleAnno" title="显隐红笔与图钉 (H)">显隐批注</button>
+        <div class="tb-div"></div>
+        <button class="tb-btn" id="btnReview">
+          <span id="tbStatusDot" class="mini-dot"></span>
+          <span>反馈</span>
+          <span id="tbPinCnt" class="cnt-pill" style="display:none">0</span>
+        </button>
+        <div class="tb-div"></div>
+        <button class="tb-btn" id="btnTheme" title="切换深/浅主题">主题</button>
+      </div>
+      <button id="btnToggleTopDock" class="dock-tab-handle top" title="收起/展开顶部批注与反馈栏"></button>
     </div>
 
-    <aside id="reviewDrawer" class="review-drawer">
-      <div class="rd-head">
-        <div>
-          <div id="rdTitle" class="rd-title"></div>
-          <div id="rdStat" class="rd-stat"></div>
+    <div class="bottom-dock-wrap">
+      <button id="btnToggleBottomDock" class="dock-tab-handle bottom" title="收起/展开底部画布操作栏"></button>
+      <div id="bottomToolbar" class="toolbar">
+        <button class="tb-btn" id="btnZoomOut" title="缩小">－</button>
+        <span id="zoomLbl" class="zoom-lbl">100%</span>
+        <button class="tb-btn" id="btnZoomIn" title="放大">＋</button>
+        <button class="tb-btn" id="btnFit">适应</button>
+        <div class="tb-div"></div>
+        <button class="tb-btn" id="btnSwap" title="临时对调左右图查看">对调</button>
+        <button class="tb-btn" id="btnReset">归中</button>
+        <button class="tb-btn" id="btnChecker">透明格</button>
+        <div class="tb-div"></div>
+        <button class="tb-btn" id="btnGroupPop"><span id="grpCounter">1 / 1</span> ▴</button>
+      </div>
+    </div>
+  </div>
+
+  <aside id="reviewDrawer" class="review-drawer">
+      <button id="btnDrawerEdgeClose" class="rd-edge-btn" title="收起反馈侧边栏"></button>
+      <div class="rd-inner">
+        <div class="rd-head">
+          <div>
+            <div id="rdTitle" class="rd-title"></div>
+            <div id="rdStat" class="rd-stat"></div>
+          </div>
+          <button class="tb-btn" id="btnCloseDrawer" style="padding:0 6px">✕</button>
         </div>
-        <button class="tb-btn" id="btnCloseDrawer" style="padding:0 6px">✕</button>
+        <div class="rd-status-bar">
+          <div id="rdVerdict" class="verdict-ro"></div>
+          <div id="rdFilters" class="rd-filters"></div>
+        </div>
+        <div id="rdList" class="rd-list"></div>
+        <div class="rd-ro-foot">交互式只读审片报告 · 仅支持查看与定位</div>
       </div>
-      <div class="rd-status-bar">
-        <div id="rdVerdict" class="verdict-ro"></div>
-        <div id="rdFilters" class="rd-filters"></div>
-      </div>
-      <div id="rdList" class="rd-list"></div>
-      <div class="rd-ro-foot">交互式只读审片报告 · 仅支持查看与定位</div>
     </aside>
   </div>
 
@@ -916,7 +951,26 @@ const dockOverlay = document.getElementById('dockOverlay');
 const btnCollapse = document.getElementById('btnDockCollapse');
 const btnReopen = document.getElementById('btnDockReopen');
 const drawerEl = document.getElementById('reviewDrawer');
+const btnDrawerEdgeClose = document.getElementById('btnDrawerEdgeClose');
+const topDockBar = document.getElementById('topDockBar');
+const btnToggleTopDock = document.getElementById('btnToggleTopDock');
+const bottomToolbar = document.getElementById('bottomToolbar');
+const btnToggleBottomDock = document.getElementById('btnToggleBottomDock');
 const groupPop = document.getElementById('groupPop');
+
+let topDockOpen = true;
+let bottomDockOpen = true;
+
+function syncEdgeHandles(){
+  topDockBar.classList.toggle('hidden', !topDockOpen);
+  btnToggleTopDock.innerHTML = topDockOpen
+    ? '<svg width="10" height="7" viewBox="0 0 10 7"><polygon points="5,1 1,6 9,6"/></svg>'
+    : '<svg width="10" height="7" viewBox="0 0 10 7"><polygon points="5,6 1,1 9,1"/></svg>';
+  bottomToolbar.classList.toggle('hidden', !bottomDockOpen);
+  btnToggleBottomDock.innerHTML = bottomDockOpen
+    ? '<svg width="10" height="7" viewBox="0 0 10 7"><polygon points="5,6 1,1 9,1"/></svg>'
+    : '<svg width="10" height="7" viewBox="0 0 10 7"><polygon points="5,1 1,6 9,6"/></svg>';
+}
 
 let dockPos = SNAP.dockPosition || 'right';
 let dockSize = SNAP.dockSize || ((dockPos === 'top' || dockPos === 'bottom') ? 226 : 304);
@@ -938,7 +992,10 @@ function applyDockStyle(){
   dockResizer.className = 'dock-resizer pos-' + dockPos;
   btnCollapse.className = 'edge-btn pos-' + dockPos;
   btnReopen.className = 'reopen-btn pos-' + dockPos + (dockCollapsed ? ' show' : '');
-  drawerEl.className = 'review-drawer ' + (dockPos === 'right' ? 'side-left' : 'side-right') + (drawerOpen ? ' show' : '');
+  const dSide = dockPos === 'right' ? 'side-left' : 'side-right';
+  drawerEl.className = 'review-drawer ' + dSide + (drawerOpen ? ' show' : '');
+  btnDrawerEdgeClose.className = 'rd-edge-btn ' + dSide;
+  btnDrawerEdgeClose.innerHTML = arrowSvg(dockPos === 'right' ? 'left' : 'right');
   btnCollapse.innerHTML = arrowSvg(dockPos);
   btnReopen.innerHTML = arrowSvg(opp[dockPos]);
   if(isHorizDock()){ dockEl.style.height = dockCollapsed ? '0px' : dockSize + 'px'; dockEl.style.width = '100%'; }
@@ -1235,17 +1292,27 @@ async function selectGroup(idx){
   draw();
 }
 
-splitHit.onmousedown=e=>{if(e.button!==0)return;e.stopPropagation();draggingSplit=true;splitHit.classList.add('dragging');};
+function stopAllDrag(){
+  if(draggingSplit){draggingSplit=false;splitHit.classList.remove('dragging');draw();}
+  if(panning){panning=false;vp.classList.remove('panning');}
+}
+splitHit.onpointerdown=e=>{if(e.button!==0)return;e.preventDefault();e.stopPropagation();try{splitHit.setPointerCapture(e.pointerId);}catch(_){}draggingSplit=true;splitHit.classList.add('dragging');};
 splitHit.ondblclick=e=>{e.stopPropagation();splitPct=50;draw();};
-vp.onmousedown=e=>{
-  if(e.target===vp||e.target===canvas){openPopPinId=null;pinPop.classList.remove('show');groupPop.classList.remove('show');}
-  if(e.button===1||(e.button===0&&(scale>1||e.shiftKey))){panning=true;vp.classList.add('panning');panStart={x:e.clientX,y:e.clientY,px:panX,py:panY};}
+vp.onpointerdown=e=>{
+  if(e.target&&e.target.closest('button,input,textarea,.top-dock-wrap,.bottom-dock-wrap,.review-drawer,.group-pop,.pin-pop,.split-hit,.nav-arrow,.pin-dot'))return;
+  openPopPinId=null;pinPop.classList.remove('show');groupPop.classList.remove('show');
+  if(e.button===1||e.button===0){e.preventDefault();try{vp.setPointerCapture(e.pointerId);}catch(_){}panning=true;vp.classList.add('panning');panStart={x:e.clientX,y:e.clientY,px:panX,py:panY};}
 };
-window.onmousemove=e=>{
-  if(draggingSplit){const r=vp.getBoundingClientRect();splitPct=Math.max(0,Math.min(100,((e.clientX-r.left)/r.width)*100));draw();}
-  else if(panning){panX=panStart.px+(e.clientX-panStart.x);panY=panStart.py+(e.clientY-panStart.y);draw();}
-};
-window.onmouseup=()=>{if(draggingSplit){draggingSplit=false;splitHit.classList.remove('dragging');draw();}if(panning){panning=false;vp.classList.remove('panning');}};
+vp.ondragstart=e=>e.preventDefault();
+window.addEventListener('pointermove',e=>{
+  if(draggingSplit){if((e.buttons&1)===0){stopAllDrag();return;}const r=vp.getBoundingClientRect();splitPct=Math.max(0,Math.min(100,((e.clientX-r.left)/r.width)*100));draw();}
+  else if(panning){if((e.buttons&1)===0&&(e.buttons&4)===0){stopAllDrag();return;}panX=panStart.px+(e.clientX-panStart.x);panY=panStart.py+(e.clientY-panStart.y);draw();}
+},{passive:true});
+window.addEventListener('pointerup',stopAllDrag);
+window.addEventListener('pointercancel',stopAllDrag);
+window.addEventListener('mouseup',stopAllDrag);
+window.addEventListener('blur',stopAllDrag);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopAllDrag();});
 vp.onwheel=e=>{e.preventDefault();const r=vp.getBoundingClientRect(),cx=e.clientX-r.left-vp.clientWidth*0.5,cy=e.clientY-r.top-vp.clientHeight*0.5,old=scale,f=e.deltaY<0?1.15:1/1.15,nxt=Math.max(0.15,Math.min(16,old*f)),rat=nxt/old;if(nxt<=1&&old>1){panX=0;panY=0;}else{panX=cx-(cx-panX)*rat;panY=cy-(cy-panY)*rat;}scale=nxt;draw();};
 
 document.getElementById('btnZoomIn').onclick=()=>{scale=Math.min(16,scale*1.25);draw();};
@@ -1266,8 +1333,11 @@ document.getElementById('btnReset').onclick=()=>{scale=1;panX=0;panY=0;splitPct=
 document.getElementById('btnChecker').onclick=()=>{showChecker=!showChecker;updateToolbarState();};
 document.getElementById('btnTheme').onclick=()=>{curTheme=curTheme==='dark'?'light':'dark';document.documentElement.setAttribute('data-theme',curTheme);};
 document.getElementById('btnToggleAnno').onclick=()=>{showAnno=!showAnno;updateToolbarState();draw();};
-document.getElementById('btnReview').onclick=()=>{drawerOpen=!drawerOpen;updateToolbarState();renderDrawer();};
-document.getElementById('btnCloseDrawer').onclick=()=>{drawerOpen=false;updateToolbarState();renderDrawer();};
+document.getElementById('btnReview').onclick=()=>{drawerOpen=!drawerOpen;updateToolbarState();renderDrawer();requestAnimationFrame(draw);};
+document.getElementById('btnCloseDrawer').onclick=()=>{drawerOpen=false;updateToolbarState();renderDrawer();requestAnimationFrame(draw);};
+btnDrawerEdgeClose.onclick=()=>{drawerOpen=false;updateToolbarState();renderDrawer();requestAnimationFrame(draw);};
+btnToggleTopDock.onclick=()=>{topDockOpen=!topDockOpen;syncEdgeHandles();};
+btnToggleBottomDock.onclick=()=>{bottomDockOpen=!bottomDockOpen;syncEdgeHandles();};
 document.getElementById('pinPopClose').onclick=()=>{openPopPinId=null;pinPop.classList.remove('show');};
 document.getElementById('btnGroupPop').onclick=e=>{e.stopPropagation();groupPop.classList.toggle('show');};
 document.getElementById('btnPrevGrp').onclick=()=>selectGroup(activeIdx-1);
@@ -1280,7 +1350,7 @@ document.getElementById('dockSearch').oninput=e=>{searchQuery=e.target.value;ren
 window.onkeydown=e=>{if(e.target.tagName==='INPUT')return;if(e.key.toLowerCase()==='h'){showAnno=!showAnno;updateToolbarState();draw();}else if(e.key==='PageUp'){selectGroup(activeIdx-1);}else if(e.key==='PageDown'){selectGroup(activeIdx+1);}};
 window.onresize=draw;
 
-updateToolbarState(); applyDockStyle(); renderDock();
+syncEdgeHandles(); updateToolbarState(); applyDockStyle(); renderDock();
 if(SNAP.groups.length>0) selectGroup(activeIdx);
 </script>
 </body>

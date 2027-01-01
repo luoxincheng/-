@@ -84,6 +84,7 @@ interface CompareViewportProps {
   showCheckerboard: boolean;
   onToggleCheckerboard: () => void;
   onSwapImages: () => void;
+  onClearCurrentGroup: () => void;
   onAssignSlot: (side: 'left' | 'right', filePath: string) => void;
   onDropExternalFiles: (paths: string[], targetSide?: 'left' | 'right') => void;
   onOpenImagesDialog: () => void;
@@ -152,6 +153,7 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
   showCheckerboard,
   onToggleCheckerboard,
   onSwapImages,
+  onClearCurrentGroup,
   onAssignSlot,
   onDropExternalFiles,
   onOpenImagesDialog,
@@ -202,6 +204,7 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
   });
 
   // 批注笔刷状态与实时绘制缓冲
+  const [bottomToolbarOpen, setBottomToolbarOpen] = useState<boolean>(true);
   const [redlineColor, setRedlineColor] = useState<string>('#ef4444');
   const [redlineWidth, setRedlineWidth] = useState<number>(3.5);
   const [openPinPopoverId, setOpenPinPopoverId] = useState<string | null>(null);
@@ -240,7 +243,8 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
   const [dragOverGroupIdx, setDragOverGroupIdx] = useState<number | null>(null);
   const groupPopoverRef = useRef<HTMLDivElement | null>(null);
 
-  const panStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
+  const panStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0, pointerId: -1 });
+  const isPanningRef = useRef(false);
   const dragEnterCounterRef = useRef(0);
   const rafIdRef = useRef<number | null>(null);
   const isDraggingSplitRef = useRef(false);
@@ -662,9 +666,15 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     scheduleDraw();
   }, [splitPosition, scheduleDraw]);
 
-  // 切换对比组时自动复位缩放、平移并关闭图钉编辑气泡
+  // 切换对比组时强制终止一切残留拖拽/平移状态并复位视角，防止跨组粘连
   useEffect(() => {
     setOpenPinPopoverId(null);
+    isPanningRef.current = false;
+    setIsPanning(false);
+    isDraggingSplitRef.current = false;
+    setIsDraggingSplit(false);
+    draftStrokeRef.current = null;
+    draggingPinRef.current = null;
     viewRef.current.scale = 1;
     viewRef.current.panX = 0;
     viewRef.current.panY = 0;
@@ -778,7 +788,7 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     };
   }, [scheduleDraw]);
 
-  // 中线拖动逻辑（零 React 重渲染）
+  // 中线拖动逻辑（PointerEvent + buttons 物理校验 + 多重释放兜底，杜绝任何粘连）
   const updateSplitByClientX = useCallback(
     (clientX: number) => {
       const stage = stageRef.current;
@@ -792,50 +802,129 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
     [scheduleDraw]
   );
 
+  const splitPointerIdRef = useRef<number>(-1);
+  const splitHitRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     if (!isDraggingSplit) return;
-    const handleMove = (e: MouseEvent) => {
-      // 若系统外松开了左键（e.buttons 第 0 位为 0），兜底结束拖拽态
+    const handleUp = () => {
+      if (!isDraggingSplitRef.current) return;
+      const el = splitHitRef.current;
+      const pid = splitPointerIdRef.current;
+      if (el && pid >= 0) {
+        try {
+          if (el.hasPointerCapture(pid)) el.releasePointerCapture(pid);
+        } catch {
+          // ignore
+        }
+      }
+      splitPointerIdRef.current = -1;
+      isDraggingSplitRef.current = false;
+      setIsDraggingSplit(false);
+      scheduleDraw();
+      onSplitPositionChange(viewRef.current.splitPct);
+    };
+    const handleMove = (e: PointerEvent) => {
       if ((e.buttons & 1) === 0) {
         handleUp();
         return;
       }
       updateSplitByClientX(e.clientX);
     };
-    const handleUp = () => {
-      if (!isDraggingSplitRef.current) return;
-      isDraggingSplitRef.current = false;
-      setIsDraggingSplit(false);
-      scheduleDraw();
-      // 仅在松手时持久化回写 React 状态，保证拖动过程 0 重渲染
-      onSplitPositionChange(viewRef.current.splitPct);
+    const handleVisibility = () => {
+      if (document.hidden) handleUp();
     };
-    window.addEventListener('mousemove', handleMove, { passive: true });
+    window.addEventListener('pointermove', handleMove, { passive: true });
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
     window.addEventListener('mouseup', handleUp);
     window.addEventListener('blur', handleUp);
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
-      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
       window.removeEventListener('mouseup', handleUp);
       window.removeEventListener('blur', handleUp);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [isDraggingSplit, onSplitPositionChange, scheduleDraw, updateSplitByClientX]);
 
-  // 画布平移逻辑（零 React 重渲染）
+  // 画布平移逻辑（PointerEvent + 实时物理按键检测 + 7重释放兜底，100% 彻底杜绝松手后画布继续粘着鼠标移动）
+  const stopPanning = useCallback(() => {
+    if (!isPanningRef.current) return;
+    const stage = stageRef.current;
+    const pid = panStartRef.current.pointerId;
+    if (stage && pid >= 0) {
+      try {
+        if (stage.hasPointerCapture(pid)) {
+          stage.releasePointerCapture(pid);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    panStartRef.current.pointerId = -1;
+    isPanningRef.current = false;
+    setIsPanning(false);
+  }, []);
+
   useEffect(() => {
     if (!isPanning) return;
-    const handleMove = (e: MouseEvent) => {
+    const handleMove = (e: PointerEvent) => {
+      // 物理按键检测：一旦鼠标左键(1)和中键(4)都已松开，立即终止平移，彻底杜绝粘鼠标
+      if ((e.buttons & 1) === 0 && (e.buttons & 4) === 0) {
+        stopPanning();
+        return;
+      }
       viewRef.current.panX = panStartRef.current.panX + (e.clientX - panStartRef.current.x);
       viewRef.current.panY = panStartRef.current.panY + (e.clientY - panStartRef.current.y);
       scheduleDraw();
     };
-    const handleUp = () => setIsPanning(false);
-    window.addEventListener('mousemove', handleMove, { passive: true });
-    window.addEventListener('mouseup', handleUp);
-    return () => {
-      window.removeEventListener('mousemove', handleMove);
-      window.removeEventListener('mouseup', handleUp);
+    const handleVisibility = () => {
+      if (document.hidden) stopPanning();
     };
-  }, [isPanning, scheduleDraw]);
+    const stage = stageRef.current;
+    window.addEventListener('pointermove', handleMove, { passive: true });
+    window.addEventListener('pointerup', stopPanning);
+    window.addEventListener('pointercancel', stopPanning);
+    window.addEventListener('mouseup', stopPanning);
+    window.addEventListener('blur', stopPanning);
+    window.addEventListener('contextmenu', stopPanning);
+    document.addEventListener('visibilitychange', handleVisibility);
+    stage?.addEventListener('lostpointercapture', stopPanning);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', stopPanning);
+      window.removeEventListener('pointercancel', stopPanning);
+      window.removeEventListener('mouseup', stopPanning);
+      window.removeEventListener('blur', stopPanning);
+      window.removeEventListener('contextmenu', stopPanning);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      stage?.removeEventListener('lostpointercapture', stopPanning);
+    };
+  }, [isPanning, scheduleDraw, stopPanning]);
+
+  const startPanning = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const stage = stageRef.current;
+    if (stage) {
+      try {
+        stage.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    panStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      panX: viewRef.current.panX,
+      panY: viewRef.current.panY,
+      pointerId: e.pointerId,
+    };
+    isPanningRef.current = true;
+    setIsPanning(true);
+  };
 
   const openPinPopover = (pin: ReviewPin) => {
     onSelectPin(pin.id);
@@ -861,6 +950,17 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
   const handleStagePointerDown = (e: React.PointerEvent) => {
     if (!hasAnyImage) return;
 
+    // 如果点在任何按钮、输入框或浮层 UI 控件内，严禁误触发画布拖拽/绘制
+    const targetEl = e.target as HTMLElement | null;
+    if (
+      targetEl &&
+      targetEl.closest(
+        'button, input, textarea, select, a, .top-dock-drawer-wrap, .bottom-dock-drawer-wrap, .group-manager-popover, .pin-floating-popover, .split-hit-area, .viewport-group-nav-btn, .canvas-pin-marker, .empty-group-bar'
+      )
+    ) {
+      return;
+    }
+
     // 如果点在图钉气泡外，先收起气泡
     if (
       openPinPopoverId &&
@@ -872,14 +972,7 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
 
     // 中键或按住 Shift 始终支持画布平移
     if (e.button === 1 || (e.button === 0 && e.shiftKey)) {
-      e.preventDefault();
-      panStartRef.current = {
-        x: e.clientX,
-        y: e.clientY,
-        panX: viewRef.current.panX,
-        panY: viewRef.current.panY,
-      };
-      setIsPanning(true);
+      startPanning(e);
       return;
     }
 
@@ -929,7 +1022,30 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
         draftStrokeRef.current = newStroke;
         scheduleDraw();
 
+        const onDrawUp = () => {
+          window.removeEventListener('pointermove', onDrawMove);
+          window.removeEventListener('pointerup', onDrawUp);
+          window.removeEventListener('pointercancel', onDrawUp);
+          window.removeEventListener('mouseup', onDrawUp);
+          window.removeEventListener('blur', onDrawUp);
+          const finished = draftStrokeRef.current;
+          draftStrokeRef.current = null;
+          if (finished && finished.points.length >= 2) {
+            const a = finished.points[0];
+            const b = finished.points[finished.points.length - 1];
+            const span = Math.hypot(b.x - a.x, b.y - a.y);
+            if (finished.tool === 'pen' || span >= 0.005) {
+              onAddStroke(finished);
+            }
+          }
+          scheduleDraw();
+        };
+
         const onDrawMove = (ev: PointerEvent) => {
+          if ((ev.buttons & 1) === 0) {
+            onDrawUp();
+            return;
+          }
           const curPt = clientToNormalizedImagePoint(ev.clientX, ev.clientY);
           if (!curPt || !draftStrokeRef.current) return;
           const curPressure =
@@ -954,44 +1070,21 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
           }
         };
 
-        const onDrawUp = () => {
-          window.removeEventListener('pointermove', onDrawMove);
-          window.removeEventListener('pointerup', onDrawUp);
-          window.removeEventListener('pointercancel', onDrawUp);
-          const finished = draftStrokeRef.current;
-          draftStrokeRef.current = null;
-          if (finished && finished.points.length >= 2) {
-            const a = finished.points[0];
-            const b = finished.points[finished.points.length - 1];
-            const span = Math.hypot(b.x - a.x, b.y - a.y);
-            if (finished.tool === 'pen' || span >= 0.005) {
-              onAddStroke(finished);
-            }
-          }
-          scheduleDraw();
-        };
-
         window.addEventListener('pointermove', onDrawMove, { passive: true });
         window.addEventListener('pointerup', onDrawUp);
         window.addEventListener('pointercancel', onDrawUp);
+        window.addEventListener('mouseup', onDrawUp);
+        window.addEventListener('blur', onDrawUp);
         return;
       }
     }
 
-    if (viewRef.current.scale > 1) {
-      e.preventDefault();
-      panStartRef.current = {
-        x: e.clientX,
-        y: e.clientY,
-        panX: viewRef.current.panX,
-        panY: viewRef.current.panY,
-      };
-      setIsPanning(true);
-    }
+    // 浏览模式或批注条收起时，左键拖拽画布自由平移（任意缩放比例均自然顺滑，松手立即停止）
+    startPanning(e);
   };
 
-  // 拖拽微调已有图钉坐标
-  const handlePinMouseDown = (e: React.MouseEvent, pin: ReviewPin) => {
+  // 拖拽微调已有图钉坐标（PointerEvent + buttons 物理校验）
+  const handlePinMouseDown = (e: React.PointerEvent, pin: ReviewPin) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
@@ -1003,7 +1096,28 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
       startClientY: e.clientY,
     };
 
-    const onMove = (ev: MouseEvent) => {
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
+      const state = draggingPinRef.current;
+      draggingPinRef.current = null;
+      if (state && !state.moved) {
+        if (openPinPopoverId === pin.id) {
+          commitPinPopover();
+        } else {
+          openPinPopover(pin);
+        }
+      }
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if ((ev.buttons & 1) === 0) {
+        onUp();
+        return;
+      }
       const state = draggingPinRef.current;
       if (!state) return;
       if (
@@ -1019,22 +1133,11 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
       }
     };
 
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      const state = draggingPinRef.current;
-      draggingPinRef.current = null;
-      if (state && !state.moved) {
-        if (openPinPopoverId === pin.id) {
-          commitPinPopover();
-        } else {
-          openPinPopover(pin);
-        }
-      }
-    };
-
-    window.addEventListener('mousemove', onMove, { passive: true });
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     window.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
   };
 
   // 以光标位置为锚点的丝滑滚轮缩放（零 React 重渲染）
@@ -1155,6 +1258,11 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
           annotationBarOpen && activeTool !== 'pan' ? `tool-${activeTool}` : ''
         }`}
         onPointerDown={handleStagePointerDown}
+        onDragStart={(e) => {
+          if (!(e.target as HTMLElement | null)?.closest('[draggable="true"]')) {
+            e.preventDefault();
+          }
+        }}
         onWheel={handleWheel}
       >
         {/* 空态引导 */}
@@ -1217,14 +1325,29 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
             {hasBothImages && (
               <div ref={splitLineDomRef} className="split-line-container">
                 <div
+                  ref={splitHitRef}
                   className={`split-hit-area ${isDraggingSplit ? 'dragging' : ''}`}
-                  onMouseDown={(e) => {
+                  onPointerDown={(e) => {
                     if (e.button !== 0) return;
                     e.preventDefault();
                     e.stopPropagation();
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      splitPointerIdRef.current = e.pointerId;
+                    } catch {
+                      splitPointerIdRef.current = -1;
+                    }
                     isDraggingSplitRef.current = true;
                     setIsDraggingSplit(true);
                     updateSplitByClientX(e.clientX);
+                  }}
+                  onLostPointerCapture={() => {
+                    if (!isDraggingSplitRef.current) return;
+                    splitPointerIdRef.current = -1;
+                    isDraggingSplitRef.current = false;
+                    setIsDraggingSplit(false);
+                    scheduleDraw();
+                    onSplitPositionChange(viewRef.current.splitPct);
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
@@ -1257,141 +1380,181 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
               </div>
             )}
 
-            {/* 顶部悬浮极简红笔批注工具条（双图时提供「图1 / 图2」独立标注目标切换） */}
-            {annotationBarOpen && (
-              <div
-                className="annotation-floating-bar"
-                onPointerDown={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-                onWheel={(e) => e.stopPropagation()}
-              >
-                {hasBothImages && (
-                  <>
-                    <div className="anno-target-switch" title="选择当前批注与图钉归属哪张图">
+            {/* 顶部紧贴菜单栏的批注与反馈抽屉条（点击向下箭头展开，再次点击向上箭头收起） */}
+            <div
+              className={`top-dock-drawer-wrap ${annotationBarOpen ? 'open' : 'collapsed'}`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onWheel={(e) => e.stopPropagation()}
+            >
+              {annotationBarOpen && (
+                <div className="annotation-dock-bar">
+                  {hasBothImages && (
+                    <>
+                      <div className="anno-target-switch" title="选择当前批注与图钉归属哪张图">
+                        <button
+                          type="button"
+                          className={`anno-target-btn left ${
+                            annotationTarget === 'left' ? 'active' : ''
+                          }`}
+                          onClick={() => onChangeAnnotationTarget('left')}
+                        >
+                          图1
+                        </button>
+                        <button
+                          type="button"
+                          className={`anno-target-btn right ${
+                            annotationTarget === 'right' ? 'active' : ''
+                          }`}
+                          onClick={() => onChangeAnnotationTarget('right')}
+                        >
+                          图2
+                        </button>
+                      </div>
+                      <div className="toolbar-divider" />
+                    </>
+                  )}
+
+                  <div className="anno-tool-group">
+                    {(
+                      [
+                        { id: 'pan', label: '浏览', icon: MousePointer2 },
+                        { id: 'pin', label: '落图钉', icon: MapPin },
+                        { id: 'pen', label: '红笔', icon: PenTool },
+                        { id: 'arrow', label: '箭头', icon: ArrowUpRight },
+                        { id: 'rect', label: '框选', icon: Square },
+                        { id: 'ellipse', label: '圈选', icon: Circle },
+                      ] as const
+                    ).map(({ id, label, icon: Icon }) => (
                       <button
+                        key={id}
                         type="button"
-                        className={`anno-target-btn left ${
-                          annotationTarget === 'left' ? 'active' : ''
-                        }`}
-                        onClick={() => onChangeAnnotationTarget('left')}
+                        className={`anno-tool-btn ${activeTool === id ? 'active' : ''}`}
+                        onClick={() => onChangeActiveTool(id)}
+                        title={label}
                       >
-                        图1
+                        <Icon size={13} />
+                        <span>{label}</span>
                       </button>
+                    ))}
+                  </div>
+
+                  <div className="toolbar-divider" />
+
+                  <div className="anno-color-group">
+                    {REDLINE_COLORS.map((c) => (
                       <button
+                        key={c.value}
                         type="button"
-                        className={`anno-target-btn right ${
-                          annotationTarget === 'right' ? 'active' : ''
+                        className={`anno-color-dot ${
+                          redlineColor === c.value ? 'active' : ''
                         }`}
-                        onClick={() => onChangeAnnotationTarget('right')}
-                      >
-                        图2
-                      </button>
-                    </div>
-                    <div className="toolbar-divider" />
-                  </>
-                )}
-
-                <div className="anno-tool-group">
-                  {(
-                    [
-                      { id: 'pan', label: '浏览', icon: MousePointer2 },
-                      { id: 'pin', label: '图钉', icon: MapPin },
-                      { id: 'pen', label: '红笔', icon: PenTool },
-                      { id: 'arrow', label: '箭头', icon: ArrowUpRight },
-                      { id: 'rect', label: '框选', icon: Square },
-                      { id: 'ellipse', label: '圈选', icon: Circle },
-                    ] as const
-                  ).map(({ id, label, icon: Icon }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`anno-tool-btn ${activeTool === id ? 'active' : ''}`}
-                      onClick={() => onChangeActiveTool(id)}
-                      title={label}
-                    >
-                      <Icon size={13} />
-                      <span>{label}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="toolbar-divider" />
-
-                {/* 颜色选择 */}
-                <div className="anno-color-group">
-                  {REDLINE_COLORS.map((c) => (
-                    <button
-                      key={c.value}
-                      type="button"
-                      className={`anno-color-dot ${
-                        redlineColor === c.value ? 'active' : ''
-                      }`}
-                      style={{ background: c.value }}
-                      onClick={() => setRedlineColor(c.value)}
-                      title={c.label}
-                    />
-                  ))}
-                </div>
-
-                {/* 线宽选择 */}
-                <div className="anno-width-group">
-                  {[
-                    { w: 2.2, label: '细' },
-                    { w: 3.8, label: '中' },
-                    { w: 6, label: '粗' },
-                  ].map((item) => (
-                    <button
-                      key={item.w}
-                      type="button"
-                      className={`anno-width-btn ${
-                        redlineWidth === item.w ? 'active' : ''
-                      }`}
-                      onClick={() => setRedlineWidth(item.w)}
-                      title={`笔触${item.label}`}
-                    >
-                      <span
-                        style={{
-                          width: item.w + 2,
-                          height: item.w + 2,
-                          borderRadius: '50%',
-                          background: 'currentColor',
-                          display: 'block',
-                        }}
+                        style={{ background: c.value }}
+                        onClick={() => setRedlineColor(c.value)}
+                        title={c.label}
                       />
-                    </button>
-                  ))}
+                    ))}
+                  </div>
+
+                  <div className="anno-width-group">
+                    {[
+                      { w: 2.2, label: '细' },
+                      { w: 3.8, label: '中' },
+                      { w: 6, label: '粗' },
+                    ].map((item) => (
+                      <button
+                        key={item.w}
+                        type="button"
+                        className={`anno-width-btn ${
+                          redlineWidth === item.w ? 'active' : ''
+                        }`}
+                        onClick={() => setRedlineWidth(item.w)}
+                        title={`笔触${item.label}`}
+                      >
+                        <span
+                          style={{
+                            width: item.w + 2,
+                            height: item.w + 2,
+                            borderRadius: '50%',
+                            background: 'currentColor',
+                            display: 'block',
+                          }}
+                        />
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="toolbar-divider" />
+
+                  <button
+                    type="button"
+                    className="anno-icon-btn"
+                    disabled={currentReview.strokes.length === 0}
+                    onClick={onUndoStroke}
+                    title="撤销上一笔涂鸦 (Ctrl+Z)"
+                  >
+                    <Undo2 size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`anno-icon-btn ${!showAnnotations ? 'active' : ''}`}
+                    onClick={onToggleShowAnnotations}
+                    title={showAnnotations ? '隐藏全部批注与图钉 (H)' : '显示全部批注与图钉 (H)'}
+                  >
+                    {showAnnotations ? <Eye size={13} /> : <EyeOff size={13} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="anno-icon-btn danger"
+                    disabled={currentReview.strokes.length === 0}
+                    onClick={onClearStrokes}
+                    title="清空本组红笔涂鸦"
+                  >
+                    <Eraser size={13} />
+                  </button>
+
+                  <div className="toolbar-divider" />
+
+                  <button
+                    type="button"
+                    className={`anno-tool-btn feedback-trigger ${reviewDrawerOpen ? 'active' : ''}`}
+                    onClick={onToggleReviewDrawer}
+                    title="展开/收起侧边美术审核反馈栏"
+                  >
+                    <span
+                      className="verdict-mini-dot"
+                      style={{
+                        background:
+                          STATUS_META[currentReview.status || 'pending'].color,
+                      }}
+                    />
+                    <MessageSquareText size={13} />
+                    <span>反馈</span>
+                    {currentReview.pins.filter((p) => !p.resolved).length > 0 && (
+                      <span className="toolbar-count-pill">
+                        {currentReview.pins.filter((p) => !p.resolved).length}
+                      </span>
+                    )}
+                  </button>
                 </div>
+              )}
 
-                <div className="toolbar-divider" />
-
-                <button
-                  type="button"
-                  className="anno-icon-btn"
-                  disabled={currentReview.strokes.length === 0}
-                  onClick={onUndoStroke}
-                  title="撤销上一笔涂鸦 (Ctrl+Z)"
-                >
-                  <Undo2 size={13} />
-                </button>
-                <button
-                  type="button"
-                  className={`anno-icon-btn ${!showAnnotations ? 'active' : ''}`}
-                  onClick={onToggleShowAnnotations}
-                  title={showAnnotations ? '隐藏全部批注与图钉 (H)' : '显示全部批注与图钉 (H)'}
-                >
-                  {showAnnotations ? <Eye size={13} /> : <EyeOff size={13} />}
-                </button>
-                <button
-                  type="button"
-                  className="anno-icon-btn danger"
-                  disabled={currentReview.strokes.length === 0}
-                  onClick={onClearStrokes}
-                  title="清空本组红笔涂鸦"
-                >
-                  <Eraser size={13} />
-                </button>
-              </div>
-            )}
+              <button
+                type="button"
+                className="edge-toggle-tab top"
+                onClick={onToggleAnnotationBar}
+                title={annotationBarOpen ? '收起上方批注与反馈栏' : '展开上方批注与反馈栏'}
+                aria-label={annotationBarOpen ? '收起批注栏' : '展开批注栏'}
+              >
+                <svg width="10" height="7" viewBox="0 0 10 7">
+                  {annotationBarOpen ? (
+                    <polygon points="5,1 1,6 9,6" />
+                  ) : (
+                    <polygon points="5,6 1,1 9,1" />
+                  )}
+                </svg>
+              </button>
+            </div>
 
             {/* 画布编号图钉层：按图 1 / 图 2 分层并同步中线 clip-path 遮罩 */}
             {showAnnotations && currentReview.pins.length > 0 && (
@@ -1421,8 +1584,7 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
                             pin.aiGenerated ? 'ai-draft' : ''
                           }`}
                           style={{ background: bg }}
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onMouseDown={(e) => handlePinMouseDown(e, pin)}
+                          onPointerDown={(e) => handlePinMouseDown(e, pin)}
                           title={`#${pin.number} [图1 · ${sev.label}] ${
                             pin.text || '点击编辑意见 · 拖拽微调位置'
                           }`}
@@ -1463,8 +1625,7 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
                               pin.aiGenerated ? 'ai-draft' : ''
                             }`}
                             style={{ background: bg }}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onMouseDown={(e) => handlePinMouseDown(e, pin)}
+                            onPointerDown={(e) => handlePinMouseDown(e, pin)}
                             title={`#${pin.number} [图2 · ${sev.label}] ${
                               pin.text || '点击编辑意见 · 拖拽微调位置'
                             }`}
@@ -1645,142 +1806,138 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
                 );
               })()}
 
-            {/* 底部悬浮极简控制胶囊 */}
-            <div className="viewport-toolbar">
-              <button
-                className="toolbar-btn"
-                onClick={() => zoomStep(-1)}
-                title="缩小"
-              >
-                <ZoomOut size={14} />
-              </button>
-              <span ref={zoomLabelDomRef} className="zoom-label">
-                100%
-              </span>
-              <button
-                className="toolbar-btn"
-                onClick={() => zoomStep(1)}
-                title="放大"
-              >
-                <ZoomIn size={14} />
-              </button>
-              <button
-                className="toolbar-btn"
-                onClick={() => {
-                  viewRef.current.scale = 1;
-                  viewRef.current.panX = 0;
-                  viewRef.current.panY = 0;
-                  scheduleDraw();
-                }}
-                title="适应窗口"
-              >
-                <Maximize2 size={13} />
-                适应
-              </button>
-
-              <div className="toolbar-divider" />
-
-              <button
-                className="toolbar-btn"
-                onClick={onSwapImages}
-                title="对调图 1 与图 2"
-              >
-                <ArrowLeftRight size={14} />
-                对调
-              </button>
-              <button
-                className="toolbar-btn"
-                onClick={resetView}
-                title="重置中线与缩放视图"
-              >
-                <RotateCcw size={13} />
-                归中
-              </button>
-              <button
-                className={`toolbar-btn ${showCheckerboard ? 'active' : ''}`}
-                onClick={onToggleCheckerboard}
-                title="切换透明棋盘格背景"
-              >
-                <Grid size={13} />
-                透明格
-              </button>
-
-              <div className="toolbar-divider" />
-
+            {/* 底部紧贴下边框的画布操作菜单栏（点击箭头可弹出/收起，含清空当前组画布功能） */}
+            <div
+              className={`bottom-dock-drawer-wrap ${bottomToolbarOpen ? 'open' : 'collapsed'}`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onWheel={(e) => e.stopPropagation()}
+            >
               <button
                 type="button"
-                className={`toolbar-btn ${annotationBarOpen ? 'active' : ''}`}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleAnnotationBar();
-                }}
-                title="开启/关闭红笔涂鸦与图钉批注工具条（快捷键 H 显隐批注）"
+                className="edge-toggle-tab bottom"
+                onClick={() => setBottomToolbarOpen((prev) => !prev)}
+                title={bottomToolbarOpen ? '收起底部画布操作栏' : '展开底部画布操作栏'}
+                aria-label={bottomToolbarOpen ? '收起底部操作栏' : '展开底部操作栏'}
               >
-                <PenTool size={13} />
-                批注
+                <svg width="10" height="7" viewBox="0 0 10 7">
+                  {bottomToolbarOpen ? (
+                    <polygon points="5,6 1,1 9,1" />
+                  ) : (
+                    <polygon points="5,1 1,6 9,6" />
+                  )}
+                </svg>
               </button>
 
-              <button
-                type="button"
-                className={`toolbar-btn ${reviewDrawerOpen ? 'active' : ''}`}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleReviewDrawer();
-                }}
-                title="展开/收起美术审核反馈清单与导出面板"
-              >
-                <span
-                  className="verdict-mini-dot"
-                  style={{
-                    background:
-                      STATUS_META[currentReview.status || 'pending'].color,
-                  }}
-                />
-                <MessageSquareText size={13} />
-                <span>反馈</span>
-                {currentReview.pins.filter((p) => !p.resolved).length > 0 && (
-                  <span className="toolbar-count-pill">
-                    {currentReview.pins.filter((p) => !p.resolved).length}
+              {bottomToolbarOpen && (
+                <div className="viewport-toolbar docked-bottom">
+                  <button
+                    className="toolbar-btn"
+                    onClick={() => zoomStep(-1)}
+                    title="缩小"
+                  >
+                    <ZoomOut size={14} />
+                  </button>
+                  <span ref={zoomLabelDomRef} className="zoom-label">
+                    100%
                   </span>
-                )}
-              </button>
+                  <button
+                    className="toolbar-btn"
+                    onClick={() => zoomStep(1)}
+                    title="放大"
+                  >
+                    <ZoomIn size={14} />
+                  </button>
+                  <button
+                    className="toolbar-btn"
+                    onClick={() => {
+                      viewRef.current.scale = 1;
+                      viewRef.current.panX = 0;
+                      viewRef.current.panY = 0;
+                      scheduleDraw();
+                    }}
+                    title="适应窗口"
+                  >
+                    <Maximize2 size={13} />
+                    适应
+                  </button>
 
-              <div className="toolbar-divider" />
+                  <div className="toolbar-divider" />
 
-              <button
-                type="button"
-                className={`group-counter-btn ${isGroupPopoverOpen ? 'active' : ''}`}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setIsGroupPopoverOpen((prev) => !prev);
-                }}
-                title={`点击展开全部对比组导航（支持重命名、拖拽排序、删组与导出 · 快捷键 Alt+←/→ 或 PageUp/PageDown）`}
-              >
-                <Layers size={12} />
-                <span>
-                  {activeGroupIndex + 1} / {maxGroups}
-                </span>
-                <ChevronUp
-                  size={12}
-                  style={{
-                    transform: isGroupPopoverOpen ? 'rotate(180deg)' : 'none',
-                    transition: 'transform 0.16s ease',
-                  }}
-                />
-              </button>
+                  <button
+                    className="toolbar-btn"
+                    onClick={onSwapImages}
+                    title="对调图 1 与图 2"
+                  >
+                    <ArrowLeftRight size={14} />
+                    对调
+                  </button>
+                  <button
+                    className="toolbar-btn"
+                    onClick={resetView}
+                    title="重置中线与缩放视图"
+                  >
+                    <RotateCcw size={13} />
+                    归中
+                  </button>
+                  <button
+                    className={`toolbar-btn ${showCheckerboard ? 'active' : ''}`}
+                    onClick={onToggleCheckerboard}
+                    title="切换透明棋盘格背景"
+                  >
+                    <Grid size={13} />
+                    透明格
+                  </button>
+                  <button
+                    type="button"
+                    className="toolbar-btn danger-hover"
+                    onClick={onClearCurrentGroup}
+                    title="清空当前对比组画布中的图片（不删原图与资产）"
+                  >
+                    <Trash2 size={13} />
+                    清空
+                  </button>
+
+                  <div className="toolbar-divider" />
+
+                  <button
+                    type="button"
+                    className={`group-counter-btn ${isGroupPopoverOpen ? 'active' : ''}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsGroupPopoverOpen((prev) => !prev);
+                    }}
+                    title={`点击展开全部对比组导航（支持重命名、拖拽排序、删组与导出 · 快捷键 Alt+←/→ 或 PageUp/PageDown）`}
+                  >
+                    <Layers size={12} />
+                    <span>
+                      {activeGroupIndex + 1} / {maxGroups}
+                    </span>
+                    <ChevronUp
+                      size={12}
+                      style={{
+                        transform: isGroupPopoverOpen ? 'rotate(180deg)' : 'none',
+                        transition: 'transform 0.16s ease',
+                      }}
+                    />
+                  </button>
+                </div>
+              )}
             </div>
           </>
         )}
 
         {/* 空组但处于多组状态时，底部轻巧显示可点击组导航按钮 */}
         {!hasAnyImage && totalGroups > 1 && (
-          <div className="viewport-toolbar empty-group-bar">
+          <div
+            className="viewport-toolbar docked-bottom empty-group-bar"
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
             <button
               type="button"
               className={`group-counter-btn ${isGroupPopoverOpen ? 'active' : ''}`}
+              onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
@@ -1808,6 +1965,7 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
           <div
             ref={groupPopoverRef}
             className="group-manager-popover"
+            onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
           >
@@ -2054,6 +2212,7 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
             isDraggingSplit ? 'dim-during-drag' : ''
           }`}
           disabled={!canGoPrevGroup}
+          onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
@@ -2075,6 +2234,7 @@ export const CompareViewport: React.FC<CompareViewportProps> = ({
             isDraggingSplit ? 'dim-during-drag' : ''
           }`}
           disabled={!canGoNextGroup}
+          onPointerDown={(e) => e.stopPropagation()}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();

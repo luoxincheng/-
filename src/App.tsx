@@ -874,6 +874,20 @@ export default function App() {
     pushToast('已对调图 1 与图 2（对应批注已同步跟随）', 'info');
   }, [pushToast, recordHistory, updateActiveGroup]);
 
+  // 清空当前对比组画布中的图片（仅清画布槽位并复位中线，绝不删除磁盘原图与资产栏）
+  const handleClearCurrentGroup = useCallback(() => {
+    if (!leftImageRef.current && !rightImageRef.current) return;
+    updateActiveGroup((g) => ({
+      ...g,
+      leftImage: null,
+      rightImage: null,
+      splitPosition: 50,
+    }));
+    setSelectedPinId(null);
+    setIsDirty(true);
+    pushToast('已清空当前组画布图片（磁盘原图与资产已保留）', 'info');
+  }, [pushToast, updateActiveGroup]);
+
   const restoreHistoryPair = useCallback(
     (pair: HistoryPair) => {
       setLeftImage(pair.leftImage);
@@ -2433,7 +2447,10 @@ export default function App() {
           if (addedPins.length > 0) {
             setShowAnnotations(true);
             if (args.openDrawer !== false) setReviewDrawerOpen(true);
+            if (args.openAnnotationBar === true) setAnnotationBarOpen(true);
             pushToast(`AI 已写入 ${addedPins.length} 条预审反馈图钉`, 'success');
+          } else if (typeof args.openAnnotationBar === 'boolean') {
+            setAnnotationBarOpen(args.openAnnotationBar);
           }
           return {
             groupIndex: targetIdx,
@@ -2540,106 +2557,95 @@ export default function App() {
         ref={workspaceRef}
         className={`workspace-area dock-${dockPosition}`}
       >
-        <CompareViewport
-          leftImage={leftImage}
-          rightImage={rightImage}
-          fileVersions={fileVersions}
-          recentHotReloadSide={recentHotReloadSide}
-          splitPosition={splitPosition}
-          onSplitPositionChange={setSplitPosition}
-          compareGroups={compareGroups}
-          activeGroupIndex={safeActiveIndex}
-          totalGroups={compareGroups.length}
-          maxGroups={MAX_COMPARE_GROUPS}
-          canGoPrevGroup={canGoPrevGroup}
-          canGoNextGroup={canGoNextGroup}
-          onPrevGroup={handlePrevGroup}
-          onNextGroup={handleNextGroup}
-          onSelectGroup={handleSelectGroup}
-          onAddGroup={handleAddGroup}
-          onDeleteGroup={handleDeleteGroup}
-          onRenameGroup={handleRenameGroup}
-          onReorderGroup={handleReorderGroup}
-          onOpenExportModal={(tab) => setExportModalState({ open: true, tab })}
-          showCheckerboard={showCheckerboard}
-          onToggleCheckerboard={() => setShowCheckerboard((prev) => !prev)}
-          onSwapImages={swapImages}
-          onAssignSlot={assignSlot}
-          onDropExternalFiles={handleDropExternalFiles}
-          onOpenImagesDialog={handleAddImages}
-          onOpenDirectoryDialog={handleAddDirectory}
-          recentProjects={recentProjects}
-          onOpenRecentProject={openProjectByPath}
-          isAssetDraggingGlobal={isAssetDraggingGlobal}
-          currentReview={currentReview}
-          annotationBarOpen={annotationBarOpen}
-          activeTool={activeTool}
-          annotationTarget={annotationTarget}
-          customTags={customReviewTags}
-          showAnnotations={showAnnotations}
-          reviewDrawerOpen={reviewDrawerOpen}
-          selectedPinId={selectedPinId}
-          focusPinSignal={focusPinSignal}
-          onToggleAnnotationBar={() =>
-            setAnnotationBarOpen((prev) => {
-              const next = !prev;
-              if (next) setShowAnnotations(true);
-              return next;
-            })
-          }
-          onChangeActiveTool={(tool) => {
-            setActiveTool(tool);
-            if (tool !== 'pan') setShowAnnotations(true);
-          }}
-          onChangeAnnotationTarget={setAnnotationTarget}
-          onToggleShowAnnotations={() => setShowAnnotations((prev) => !prev)}
-          onToggleReviewDrawer={() => setReviewDrawerOpen((prev) => !prev)}
-          onSelectPin={setSelectedPinId}
-          onCreatePin={handleCreatePin}
-          onUpdatePin={handleUpdatePin}
-          onDeletePin={handleDeletePin}
-          onAddStroke={handleAddStroke}
-          onUndoStroke={handleUndoStroke}
-          onClearStrokes={handleClearStrokes}
-        />
+        <div className="viewport-shell">
+          <CompareViewport
+            leftImage={leftImage}
+            rightImage={rightImage}
+            fileVersions={fileVersions}
+            recentHotReloadSide={recentHotReloadSide}
+            splitPosition={splitPosition}
+            onSplitPositionChange={setSplitPosition}
+            compareGroups={compareGroups}
+            activeGroupIndex={safeActiveIndex}
+            totalGroups={compareGroups.length}
+            maxGroups={MAX_COMPARE_GROUPS}
+            canGoPrevGroup={canGoPrevGroup}
+            canGoNextGroup={canGoNextGroup}
+            onPrevGroup={handlePrevGroup}
+            onNextGroup={handleNextGroup}
+            onSelectGroup={handleSelectGroup}
+            onAddGroup={handleAddGroup}
+            onDeleteGroup={handleDeleteGroup}
+            onRenameGroup={handleRenameGroup}
+            onReorderGroup={handleReorderGroup}
+            onOpenExportModal={(tab) => setExportModalState({ open: true, tab })}
+            showCheckerboard={showCheckerboard}
+            onToggleCheckerboard={() => setShowCheckerboard((prev) => !prev)}
+            onSwapImages={swapImages}
+            onClearCurrentGroup={handleClearCurrentGroup}
+            onAssignSlot={assignSlot}
+            onDropExternalFiles={handleDropExternalFiles}
+            onOpenImagesDialog={handleAddImages}
+            onOpenDirectoryDialog={handleAddDirectory}
+            recentProjects={recentProjects}
+            onOpenRecentProject={openProjectByPath}
+            isAssetDraggingGlobal={isAssetDraggingGlobal}
+            currentReview={currentReview}
+            annotationBarOpen={annotationBarOpen}
+            activeTool={activeTool}
+            annotationTarget={annotationTarget}
+            customTags={customReviewTags}
+            showAnnotations={showAnnotations}
+            reviewDrawerOpen={reviewDrawerOpen}
+            selectedPinId={selectedPinId}
+            focusPinSignal={focusPinSignal}
+            onToggleAnnotationBar={() =>
+              setAnnotationBarOpen((prev) => {
+                const next = !prev;
+                if (next) setShowAnnotations(true);
+                return next;
+              })
+            }
+            onChangeActiveTool={(tool) => {
+              setActiveTool(tool);
+              if (tool !== 'pan') setShowAnnotations(true);
+            }}
+            onChangeAnnotationTarget={setAnnotationTarget}
+            onToggleShowAnnotations={() => setShowAnnotations((prev) => !prev)}
+            onToggleReviewDrawer={() => setReviewDrawerOpen((prev) => !prev)}
+            onSelectPin={setSelectedPinId}
+            onCreatePin={handleCreatePin}
+            onUpdatePin={handleUpdatePin}
+            onDeletePin={handleDeletePin}
+            onAddStroke={handleAddStroke}
+            onUndoStroke={handleUndoStroke}
+            onClearStrokes={handleClearStrokes}
+          />
 
-        {/* P0 美术审核反馈抽屉（智能避开资产栏一侧悬浮呈现） */}
-        <ReviewDrawer
-          open={reviewDrawerOpen}
-          dockPosition={dockPosition}
-          group={currentGroup}
-          groupIndex={safeActiveIndex}
-          totalGroups={compareGroups.length}
-          hasBothImages={hasBothImages}
-          annotationTarget={annotationTarget}
-          customTags={customReviewTags}
-          selectedPinId={selectedPinId}
-          onClose={() => setReviewDrawerOpen(false)}
-          onChangeAnnotationTarget={setAnnotationTarget}
-          onChangeCustomTags={handleChangeCustomReviewTags}
-          onStartAddPin={(target) => {
-            if (target) setAnnotationTarget(target);
-            setAnnotationBarOpen(true);
-            setActiveTool('pin');
-            setShowAnnotations(true);
-            pushToast(
-              hasBothImages
-                ? `已切换至图钉工具（目标：${
-                    (target || annotationTarget) === 'right' ? '图 2 (右)' : '图 1 (左)'
-                  }）`
-                : '已切换至图钉工具，点击画面任意处添加反馈',
-              'info'
-            );
-          }}
-          onChangeStatus={handleChangeReviewStatus}
-          onFocusPin={handleFocusPin}
-          onToggleResolvePin={handleToggleResolvePin}
-          onUpdatePin={handleUpdatePin}
-          onDeletePin={handleDeletePin}
-          onCopyChecklist={handleCopyReviewChecklist}
-          onExportFeedbackPng={handleExportReviewFeedbackPng}
-          onExportHtmlReport={handleExportReviewHtmlReport}
-        />
+          {/* P0 美术审核反馈侧边栏（紧贴视口左右边框，智能避让资产栏） */}
+          <ReviewDrawer
+            open={reviewDrawerOpen}
+            dockPosition={dockPosition}
+            group={currentGroup}
+            groupIndex={safeActiveIndex}
+            totalGroups={compareGroups.length}
+            hasBothImages={hasBothImages}
+            annotationTarget={annotationTarget}
+            customTags={customReviewTags}
+            selectedPinId={selectedPinId}
+            onClose={() => setReviewDrawerOpen(false)}
+            onChangeAnnotationTarget={setAnnotationTarget}
+            onChangeCustomTags={handleChangeCustomReviewTags}
+            onChangeStatus={handleChangeReviewStatus}
+            onFocusPin={handleFocusPin}
+            onToggleResolvePin={handleToggleResolvePin}
+            onUpdatePin={handleUpdatePin}
+            onDeletePin={handleDeletePin}
+            onCopyChecklist={handleCopyReviewChecklist}
+            onExportFeedbackPng={handleExportReviewFeedbackPng}
+            onExportHtmlReport={handleExportReviewHtmlReport}
+          />
+        </div>
 
         <AssetDock
           dockRef={dockRef}
